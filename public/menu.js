@@ -1,5 +1,6 @@
-// The language and theme menus (decisions 143 and 156): WAI-ARIA menu button with `menuitemradio` items. Enter, Space
-// and ↓ open, arrows move, Enter selects, Esc closes. Everything else on the pages works without this file.
+// The language, theme and account menus (decisions 143, 156 and 252): WAI-ARIA menu button, with `menuitemradio` items in
+// the first two. Enter, Space and ↓ open, arrows move, Enter and Space choose, Esc closes. Every page works without this
+// file.
 const html = document.documentElement;
 const current = {
   lang: () => html.lang,
@@ -53,19 +54,17 @@ for (const root of document.querySelectorAll('.menu-root')) {
   const name = root.dataset.menu;
   const button = root.querySelector('button');
   const menu = root.querySelector('.menu');
-  const items = [...root.querySelectorAll('[role=menuitemradio]')];
+  const items = [...root.querySelectorAll('[role^=menuitem]')];
   const isOpen = () => !menu.hidden;
 
-  const mark = () => {
-    for (const item of items) item.setAttribute('aria-checked', String(item.dataset.value === current[name]()));
-  };
+  const choices = items.filter((item) => item.dataset.value);
   const setOpen = (open) => {
     menu.hidden = !open;
     button.setAttribute('aria-expanded', String(open));
   };
   const show = () => {
     setOpen(true);
-    items.find((item) => item.ariaChecked === 'true')?.focus();
+    (choices.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0]).focus();
   };
   const close = () => {
     setOpen(false);
@@ -75,13 +74,15 @@ for (const root of document.querySelectorAll('.menu-root')) {
     store(name, item.dataset.value);
     apply[name](item.dataset.value);
     handOver(name, item.dataset.value);
-    for (const other of items) other.setAttribute('aria-checked', String(other === item));
+    for (const other of choices) other.setAttribute('aria-checked', String(other === item));
     close();
   };
 
-  mark();
+  for (const item of choices) {
+    item.setAttribute('aria-checked', String(item.dataset.value === current[name]()));
+    item.addEventListener('click', () => choose(item));
+  }
   button.addEventListener('click', () => (isOpen() ? setOpen(false) : show()));
-  for (const item of items) item.addEventListener('click', () => choose(item));
   for (const type of ['pointerdown', 'focusin']) {
     addEventListener(type, (event) => {
       if (isOpen() && !root.contains(event.target)) setOpen(false);
@@ -94,7 +95,7 @@ for (const root of document.querySelectorAll('.menu-root')) {
     if (event.key === 'Escape' && isOpen()) close();
     else if (event.key === 'ArrowDown' && at < 0) show();
     else if (at < 0) return;
-    else if (event.key === 'Enter' || event.key === ' ') choose(items[at]);
+    else if (event.key === 'Enter' || event.key === ' ') items[at].click();
     else if (event.key === 'ArrowDown') items[at === last ? 0 : at + 1].focus();
     else if (event.key === 'ArrowUp') items[at === 0 ? last : at - 1].focus();
     else if (event.key === 'Home') items[0].focus();
@@ -112,3 +113,27 @@ for (const link of document.querySelectorAll('a[data-app]')) {
     link.href = url.href;
   });
 }
+
+// Decision 255: what is typed into a field for credentials can be looked at, and is hidden again before it is sent.
+for (const button of document.querySelectorAll('.reveal')) {
+  const field = document.getElementById(button.getAttribute('aria-controls'));
+  const hidden = field.type;
+  const show = (on) => {
+    field.type = on ? 'text' : hidden;
+    button.setAttribute('aria-pressed', String(on));
+  };
+  button.addEventListener('click', () => show(button.getAttribute('aria-pressed') === 'false'));
+  field.form.addEventListener('submit', () => show(false));
+}
+
+// A form goes once, and its button says that it is on its way.
+for (const form of document.querySelectorAll('form')) {
+  form.addEventListener('submit', (event) => {
+    if (form.querySelector('[aria-busy]')) event.preventDefault();
+    else event.submitter?.setAttribute('aria-busy', 'true');
+  });
+}
+// A browser that comes back may show the page as it was left.
+addEventListener('pageshow', () => {
+  for (const button of document.querySelectorAll('[aria-busy]')) button.removeAttribute('aria-busy');
+});

@@ -13,7 +13,7 @@
     <input class="input" id="login" value="{{ login }}" autocomplete="username" readonly>
     {% if email.is_some() %}
     <label for="display_name">{{ i18n::tr("invitation.name") }}</label>
-    <input class="input" id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="80" required{% if problem.is_some() %} aria-describedby="problem"{% endif %}>
+    <input class="input" id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="80" required{% if problem == Some("name") %} aria-invalid="true"{% endif %}{% if problem.is_some() %} aria-describedby="problem"{% endif %}>
     {% endif %}
     {% include "new_credentials.html" %}
     <button class="btn btn-primary">{{ i18n::tr(format!("{}.submit", self.kind)) }}</button>

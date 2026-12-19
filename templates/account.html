@@ -1,22 +1,15 @@
 {% extends "base.html" %}
+{% import "controls.html" as controls %}
 {% macro back_field(return_to) %}
 {% if let Some(return_to) = return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
 {% endmacro %}
-{# One attribute per line: check-secrets refuses a quoted value beside the word. #}
 {% macro current_field(id, login) %}
 <input type="hidden" value="{{ login }}" autocomplete="username">
-<label for="{{ id }}">{{ i18n::tr("credentials.current") }}</label>
-<input
-  class="input"
-  id="{{ id }}"
-  name="current"
-  type="password"
-  autocomplete="current-password"
-  required
->
+{% call controls::credentials(id, "current", i18n::tr("credentials.current"), "current-password", false, false, false, false) %}{% endcall %}
 {% endmacro %}
 {% block main %}
 <div class="card wide">
+  <p class="back"><a class="btn" href="{{ back }}" data-app>{{ icons::icon("back", 16) }}{{ i18n::tr("signed_out.back") }}</a></p>
   <h1>{{ i18n::tr("account.title") }}</h1>
   <p class="muted">{{ i18n::tr("account.intro") }}</p>
   {% include "problem.html" %}
@@ -33,7 +26,7 @@
     <form method="post" action="/account/name">
       {% call back_field(return_to) %}{% endcall %}
       <label for="display_name">{{ i18n::tr("invitation.name") }}</label>
-      <input class="input" id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="80" required>
+      <input class="input" id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="80" required{% if problem == Some("name") %} aria-invalid="true" aria-describedby="problem"{% endif %}>
       <button class="btn">{{ i18n::tr("account.save_name") }}</button>
     </form>
   </section>
@@ -45,7 +38,7 @@
     <form method="post" action="/account/email">
       {% call back_field(return_to) %}{% endcall %}
       <label for="email">{{ i18n::tr("invitation.email") }}</label>
-      <input class="input" id="email" name="email" type="email" value="{{ email }}" autocomplete="email" maxlength="254">
+      <input class="input" id="email" name="email" type="email" value="{{ email }}" autocomplete="email" maxlength="254"{% if problem == Some("email") || problem == Some("email_taken") %} aria-invalid="true" aria-describedby="problem"{% endif %}>
       {% if user.credentials_set %}
       {% call current_field("current_for_email", user.person.login) %}{% endcall %}
       {% endif %}
@@ -131,7 +124,5 @@
     </form>
     {% endif %}
   </section>
-
-  <p class="foot"><a href="{{ back }}" data-app>{{ i18n::tr("signed_out.back") }}</a></p>
 </div>
 {% endblock %}

@@ -1,6 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { DISCLAIMER_EN, DISCLAIMER_ID, type Stack, expect, fillNew, fillSignIn, newLink, test } from '../auth.ts';
+import { DISCLAIMER_EN, DISCLAIMER_ID, type Stack, expect, fillNew, fillSignIn, newLink, noSeriousProblem, test } from '../auth.ts';
 
 /** Every page, and every state that only a problem shows. */
 async function everyPage(page: Page, stack: Stack, look: (name: string) => Promise<void>): Promise<void> {
@@ -89,19 +88,11 @@ for (const theme of ['light', 'dark'] as const) {
   test(`axe finds nothing serious on any page (${theme})`, async ({ page, stack }) => {
     test.slow();
     await page.addInitScript((t) => localStorage.setItem('theme', t), theme);
-    const check = async (name: string): Promise<void> => {
-      // A menu that fades in has too little contrast for a moment.
-      await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
-      const { violations } = await new AxeBuilder({ page }).analyze();
-      const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
-      const found = serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
-      expect(found, name).toEqual([]);
-    };
-    await everyPage(page, stack, check);
+    await everyPage(page, stack, (name) => noSeriousProblem(page, name));
     for (const menu of ['lang', 'theme']) {
       await page.goto('/sign-in');
       await page.locator(`.${menu}-button`).click();
-      await check(`${menu} menu`);
+      await noSeriousProblem(page, `${menu} menu`);
     }
   });
 }
@@ -156,6 +147,8 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   await expect(page.locator('#login')).toBeFocused();
   await page.locator('.skip-link').focus();
   await press('Tab');
+  await expect(page.locator('.brand')).toBeFocused();
+  await press('Tab');
   await expect(page.locator('.lang-button')).toBeFocused();
   await press('Tab');
   await expect(page.locator('.theme-button')).toBeFocused();
@@ -171,6 +164,8 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   await page.keyboard.type('owner');
   await press('Tab');
   await page.keyboard.type(process.env['AUTH_E2E_INPUT'] ?? '');
+  await press('Tab');
+  await expect(page.locator('.reveal')).toBeFocused();
   await press('Tab');
   await expect(page.locator('form .btn-primary')).toBeFocused();
   await press('Enter');

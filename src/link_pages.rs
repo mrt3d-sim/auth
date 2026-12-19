@@ -69,7 +69,10 @@ fn show(
 ) -> Response {
     render(app, visitor, status, &format!("{kind}.title"), |frame| {
         OpenLink {
-            frame,
+            frame: Frame {
+                sign_in: None,
+                ..frame
+            },
             kind,
             login: &found.login,
             email: found.email.as_deref(),

@@ -134,6 +134,7 @@ async fn show(
         // A refused form has another address, which a link cannot open.
         frame: Frame {
             other_lang: format!("/account{}", frame.other_lang),
+            person: Some(user.person.clone()),
             ..frame
         },
         display_name: typed_name.unwrap_or(&user.person.display_name),
@@ -202,7 +203,8 @@ pub async fn rename(
         change.commit().await
     };
     match judged(rename).await {
-        Some(Ok(())) => Redirect::to(&here(&visitor, &[("done", Some("name"))])).into_response(),
+        // The token has the name, too.
+        Some(Ok(())) => renewed(&app, &visitor, "name"),
         Some(Err(Reason::InvalidDisplayName)) => {
             let status = StatusCode::UNPROCESSABLE_ENTITY;
             show(&app, &visitor, &actor, status, Some(&name), Some("name")).await

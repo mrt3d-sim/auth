@@ -33,7 +33,7 @@ pub enum Visit {
 }
 
 /// Of the first access token that is valid: one that somebody else set does not hide it.
-fn claims(app: &App, headers: &HeaderMap) -> Option<Claims> {
+pub fn claims(app: &App, headers: &HeaderMap) -> Option<Claims> {
     cookies::all(headers, cookies::ACCESS).find_map(|token| app.keys.verifier.verify(token))
 }
 

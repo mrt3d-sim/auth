@@ -11,9 +11,9 @@
     <input class="input" id="login" name="login" value="{{ name }}" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required autofocus{% if problem.is_some() %} aria-describedby="problem"{% endif %}>
     <button class="btn btn-primary">{{ i18n::tr("forgot.submit") }}</button>
   </form>
-  <p class="foot"><a href="{{ sign_in }}">{{ i18n::tr("error.back") }}</a></p>
+  <p class="foot"><a class="btn" href="{{ sign_in }}">{{ icons::icon("back", 16) }}{{ i18n::tr("error.back") }}</a></p>
   {% else %}
-  <p class="actions"><a class="btn" href="{{ sign_in }}">{{ i18n::tr("error.back") }}</a></p>
+  <p class="actions"><a class="btn" href="{{ sign_in }}">{{ icons::icon("back", 16) }}{{ i18n::tr("error.back") }}</a></p>
   {% endif %}
 </div>
 {% endblock %}

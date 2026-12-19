@@ -71,6 +71,7 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 | `AUTH_ALLOWED_ORIGINS` | ports 8082, 5173, 5174 of `http://localhost` | The apps, separated by commas: where a person may be sent back to, and whose pages may call with cookies. `*` is refused |
 | `AUTH_ADMIN_URL` | `http://localhost:8082/admin` | Start page of a person who may do more than control the simulation |
 | `AUTH_HOME_URL` | `http://localhost:5173/` | Start page of everybody else |
+| `AUTH_LANDING_URL` | `http://localhost:4321/` | Where the mark in the header leads: the landing page |
 | `AUTH_COOKIE_DOMAIN` | none | The domain that all hosted apps share |
 | `AUTH_SIGNING_KEY` | none | A value of `auth key generate`. Required here or in `AUTH_KEY_FILE`, except in development |
 | `AUTH_KEY_FILE` | none; in the image `/var/lib/auth/signing-key` | A file with such a value, for example on a volume. In development the service puts the key there that it made, so that it survives a restart and `auth token mint` can use it |
@@ -106,7 +107,7 @@ refresh by themselves. A key that the service made goes away with its container.
 
 - **No sign-up**, as a page or as an endpoint. An account is made by an owner, or by invitation.
 - **Pages** are HTML from the server, in Indonesian and English, light and dark, down to 390 px. They work without JavaScript;
-  a small script adds the language and theme menus.
+  a small script adds the language, theme and account menus and the button that shows what is typed.
 - **Links** for an invitation or for new credentials work once. An admin gets one for 72 hours, the page `/forgot` mails one for an hour. The
   code is 32 random bytes; the database has only its hash, and the log only the route. A link from `/forgot` stands beside one that an
   admin made and never ends it, because anybody can ask for one.

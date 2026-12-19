@@ -39,7 +39,7 @@ async function signOut(page: Page, stack: Stack): Promise<void> {
   await page.waitForURL(`${stack.auth}/signed-out?*`);
   const cookies = await page.context().cookies();
   expect(cookies.map((cookie) => cookie.name)).not.toContain('mrt3d_access');
-  await page.locator('.btn-primary').click();
+  await page.locator('.actions a').first().click();
   await page.waitForURL(`${stack.app}/view*`);
   expect(stack.seen.at(-1)).not.toContain('mrt3d_access');
 }

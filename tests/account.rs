@@ -92,11 +92,14 @@ async fn changes_the_name_the_credentials_and_the_sessions_of_oneself() {
             &[("display_name", " Edi E. "), ("return_to", FROM)],
         )
         .await;
+    // By way of a new token, because that has the name as well.
+    let answer = laptop.get(answer.location()).await;
+    let to = answer.location().strip_prefix(ORIGIN).unwrap();
     assert_eq!(
-        answer.location(),
+        to,
         "/account?done=name&return_to=http%3A%2F%2Flocalhost%3A5174%2F%3Frun%3D1"
     );
-    let page = laptop.get(answer.location()).await.text;
+    let page = laptop.get(to).await.text;
     assert!(
         page.contains("Nama tampilan disimpan") && page.contains(r#"value="Edi E.""#),
         "{page}"
@@ -107,13 +110,12 @@ async fn changes_the_name_the_credentials_and_the_sessions_of_oneself() {
     let answer = laptop
         .post("/account/name", &[("display_name", r#""><script>"#)])
         .await;
-    assert!(
-        !laptop
-            .get(answer.location())
-            .await
-            .text
-            .contains(r#""><script>"#)
-    );
+    laptop.get(answer.location()).await.location();
+    // In the field, and in the header, which has it from the token.
+    for path in ["/account", "/nope"] {
+        let page = laptop.get(path).await.text;
+        assert!(page.contains("&#62;&#60;script") && !page.contains(r#""><script>"#));
+    }
 
     for (current, first, second, text) in [
         (RIGHT, NEW, RIGHT, "tidak sama"),
@@ -267,5 +269,70 @@ async fn ones_own_address_changes_with_proof_only() {
     assert_eq!(texts(&pool, rows).await, [row, row]);
     let lines = serde_json::to_string(&log.take()).unwrap();
     assert!(!lines.contains("example.org"), "{lines}");
+    db.drop().await;
+}
+
+/// The header: nobody, or who is signed in and what they can open (decisions 251, 252 and 254).
+#[tokio::test]
+async fn the_header_says_who_is_signed_in() {
+    let Some((db, pool)) = TestDb::with_accounts("header").await else {
+        return;
+    };
+    let landing = [("AUTH_LANDING_URL", "https://example.org/mrt")];
+    let app = common::router_with(&pool, &landing);
+    const ADMIN: &str = r#"href="http://localhost:8082/admin""#;
+    const SIGN_IN: &str = r#"class="btn sign-in" href="/sign-in"#;
+    const MENU: &str = r#"aria-controls="menu-account""#;
+    let mut browser = Browser::new(&app);
+    for (path, button) in [("/nope", true), ("/forgot", true), ("/sign-in", false)] {
+        let page = browser.get(path).await.text;
+        assert!(page.contains(r#"class="brand" href="https://example.org/mrt""#));
+        assert_eq!(page.contains(SIGN_IN), button, "{path}");
+        assert!(!page.contains(MENU), "{path}");
+    }
+
+    for sql in [
+        "INSERT INTO auth.roles (code, name) VALUES ('night_shift', 'Night')",
+        "INSERT INTO auth.user_roles (user_id, role_code)
+         SELECT id, 'night_shift' FROM auth.users WHERE login = 'otto'",
+    ] {
+        run(&pool, sql).await.unwrap();
+    }
+    for (login, admin) in [("olga", true), ("otto", false)] {
+        let mut browser = Browser::new(&app);
+        browser.sign_in(login, RIGHT).await.location();
+        for path in ["/nope?return_to=http://localhost:5174/", "/account"] {
+            let page = browser.get(path).await.text;
+            assert!(
+                page.contains(MENU) && !page.contains(SIGN_IN),
+                "{login} {path}"
+            );
+            assert!(page.contains(&format!("<b>{login}</b>")), "{login} {path}");
+            // The role that somebody made has only its code.
+            assert_eq!(page.contains(">Pemilik<"), admin);
+            assert_eq!(page.contains("night_shift"), !admin);
+            assert_eq!(
+                page.contains(ADMIN) && page.contains(">Admin<"),
+                admin,
+                "{login} {path}"
+            );
+        }
+        let page = browser.get("/nope?return_to=http://localhost:5174/").await;
+        let back = r#"<input type="hidden" name="return_to" value="http://localhost:5174/">"#;
+        // In the menu, and in the list without JavaScript.
+        assert_eq!(page.text.matches(back).count(), 2);
+        assert!(
+            page.text
+                .contains("/account?return_to=http%3A%2F%2Flocalhost%3A5174%2F")
+        );
+        browser.post("/v1/session/sign-out", &[]).await.location();
+        assert!(browser.get("/nope").await.text.contains(SIGN_IN));
+    }
+    // It comes from the token, so it waits for no database.
+    let mut browser = Browser::new(&app);
+    browser.sign_in("olga", RIGHT).await.location();
+    pool.close().await;
+    let page = browser.get("/nope").await;
+    assert!(page.status == 404 && page.text.contains("<b>olga</b>"));
     db.drop().await;
 }

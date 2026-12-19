@@ -23,6 +23,29 @@
   </div>
 </div>
 {% endmacro %}
+{# Who is signed in and what they can do about it. `item`: `menuitem` in the menu, empty in the plain list. #}
+{% macro account_panel(person, item) %}
+<p class="account-who"{% if !item.is_empty() %} id="account-who"{% endif %}>
+  <b>{{ person.display_name }}</b>
+  <span>{% for role in &person.roles %}{% if !loop.first %}, {% endif %}{% if let Some(name) = i18n::role(role) %}{{ name }}{% else %}{{ role }}{% endif %}{% endfor %}</span>
+</p>
+<div{% if !item.is_empty() %} role="menu" id="menu-account" aria-labelledby="label-account" aria-describedby="account-who"{% endif %}>
+  <a class="menu-item" href="{{ frame.account }}"{% if !item.is_empty() %} role="{{ item }}" tabindex="-1"{% endif %}>
+    {{ icons::icon("user", 16) }}{{ i18n::tr("header.account") }}
+  </a>
+  {% if person.uses_admin() %}
+  <a class="menu-item" href="{{ frame.admin }}" data-app{% if !item.is_empty() %} role="{{ item }}" tabindex="-1"{% endif %}>
+    {{ icons::icon("shield", 16) }}{{ i18n::tr("header.admin") }}
+  </a>
+  {% endif %}
+  <form method="post" action="/v1/session/sign-out"{% if !item.is_empty() %} role="none"{% endif %}>
+    {% if let Some(return_to) = &frame.return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+    <button class="menu-item"{% if !item.is_empty() %} role="{{ item }}" tabindex="-1"{% endif %}>
+      {{ icons::icon("sign-out", 16) }}{{ i18n::tr("header.sign_out") }}
+    </button>
+  </form>
+</div>
+{% endmacro %}
 <!doctype html>
 <html lang="{{ frame.lang.code() }}" data-title-id="{{ frame.title_in(&Lang::Id) }}" data-title-en="{{ frame.title_in(&Lang::En) }}">
 <head>
@@ -38,10 +61,10 @@
 <body>
   <a class="skip-link" href="#main">{{ i18n::tr("skip.main") }}</a>
   <header class="header">
-    <span class="brand">
+    <a class="brand" href="{{ frame.landing }}" data-app>
       <img class="logo-light" src="/assets/logo-light.png" width="123" height="22" alt="MRT3D Sim">
       <img class="logo-dark" src="/assets/logo-dark.png" width="123" height="22" alt="MRT3D Sim">
-    </span>
+    </a>
     {# Without JavaScript: the other language as a link, and the theme of the system. #}
     <a class="header-control lang-link" href="{{ frame.other_lang }}" lang="{{ frame.lang.other().code() }}">
       {{ icons::flag(frame.lang.other().code(), "link") }}
@@ -49,6 +72,25 @@
     </a>
     {% call menu("lang", ["id", "en"]) %}{% endcall %}
     {% call menu("theme", ["light", "dark", "system"]) %}{% endcall %}
+    {% if let Some(person) = &frame.person %}
+    <div class="menu-root" data-menu="account">
+      <button type="button" class="header-control account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-account">
+        <span class="avatar" aria-hidden="true">{{ person.initials() }}</span>
+        <span class="tip" id="label-account">{{ i18n::tr("header.who") }} {{ person.display_name }}</span>
+      </button>
+      <div class="menu account-menu" hidden>{% call account_panel(person, "menuitem") %}{% endcall %}</div>
+    </div>
+    {# The same without JavaScript. #}
+    <details class="account-plain">
+      <summary class="header-control account-button">
+        <span class="avatar" aria-hidden="true">{{ person.initials() }}</span>
+        <span class="tip">{{ i18n::tr("header.who") }} {{ person.display_name }}</span>
+      </summary>
+      <div class="menu account-menu">{% call account_panel(person, "") %}{% endcall %}</div>
+    </details>
+    {% else if let Some(sign_in) = &frame.sign_in %}
+    <a class="btn sign-in" href="{{ sign_in }}">{{ icons::icon("sign-in", 16) }}{{ i18n::tr("sign_in.submit") }}</a>
+    {% endif %}
   </header>
   <main id="main" tabindex="-1">{% block main %}{% endblock %}</main>
   {# NFR-10: at the bottom of every view, over everything else. #}

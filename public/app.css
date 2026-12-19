@@ -137,7 +137,11 @@ main:focus {
 }
 
 .brand {
-  flex: 1;
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin-right: auto;
+  border-radius: var(--radius-control);
 }
 
 .logo-light {
@@ -189,13 +193,14 @@ main:focus {
   background: var(--accent-soft);
 }
 
-/* Without JavaScript a link switches the language, and the theme is that of the system. */
-html:not(.js) .menu-root,
-html.js .lang-link {
+/* Without JavaScript a link switches the language, the theme is that of the system, and nothing shows what is typed. */
+html:not(.js) :is(.menu-root, .reveal),
+html.js :is(.lang-link, .account-plain) {
   display: none;
 }
 
-.menu-root {
+.menu-root,
+.account-plain {
   position: relative;
 }
 
@@ -229,6 +234,9 @@ html[lang='en'] .lang-button [data-for='id'],
 }
 
 .tip {
+  max-width: min(320px, 80vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
   position: absolute;
   top: calc(100% + var(--space-2));
   right: 0;
@@ -283,6 +291,8 @@ html[lang='en'] .lang-button [data-for='id'],
 }
 
 .menu-item {
+  color: var(--text);
+  text-decoration: none;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -320,6 +330,90 @@ html[lang='en'] .lang-button [data-for='id'],
   color: var(--text-muted);
   font-size: var(--text-xs);
   line-height: 16px;
+}
+
+/* ---------- account (DESIGN "Shared controls", decision 252) ---------- */
+.header-control.account-button {
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  list-style: none;
+}
+
+.account-button::-webkit-details-marker {
+  display: none;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.account-button:is(:hover, [aria-expanded='true']) > .avatar,
+[open] > .account-button > .avatar {
+  box-shadow: inset 0 0 0 var(--hairline) var(--accent);
+}
+
+/* The round button is lower than the others, and what opens below it starts at the same height. */
+:is(.menu-root[data-menu='account'], .account-plain) :is(.menu, .tip) {
+  top: calc(100% + 10px);
+}
+
+/* The name stands in the open panel. */
+[open] > .account-button > .tip {
+  display: none;
+}
+
+.account-menu {
+  max-width: min(320px, calc(100vw - 2 * var(--space-3)));
+}
+
+.account-who {
+  margin-bottom: 6px;
+  padding: 4px 10px 10px;
+  border-bottom: var(--hairline) solid var(--grid);
+  overflow-wrap: anywhere;
+}
+
+.account-who b {
+  display: block;
+  font-weight: 600;
+}
+
+.account-who > span {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.account-menu form {
+  margin: 0;
+}
+
+.account-menu .menu-item {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.account-menu .menu-item:is(:hover, :focus-visible) {
+  background: var(--surface-2);
+}
+
+.account-menu .menu-item > svg {
+  flex: none;
+  color: var(--text-muted);
 }
 
 /* ---------- disclaimer (NFR-10, decisions 131 and 142): one line, 32 px, at the bottom of every view ---------- */
@@ -409,32 +503,96 @@ label {
   margin-bottom: var(--space-1);
   font-size: var(--text-sm);
   line-height: 18px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .input {
   width: 100%;
-  min-height: var(--target-min);
+  min-height: 36px;
   margin-bottom: var(--space-4);
   padding: 0 var(--space-3);
   border: var(--hairline) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface);
-  /* Below 16 px, Safari on a phone zooms into the field. */
-  font-size: var(--text-md);
+}
+
+.input:hover {
+  border-color: var(--text-muted);
+}
+
+.input[aria-invalid] {
+  border-color: var(--crit-text);
+}
+
+/* The button lies in the field, so that the field keeps its width and its ring. */
+.reveal-field {
+  justify-self: stretch;
+  position: relative;
+  margin-bottom: var(--space-4);
+}
+
+.reveal-field > .input {
+  margin: 0;
+}
+
+html.js .reveal-field > .input {
+  padding-right: 40px;
+}
+
+/* Edge has a button of its own. */
+.reveal-field > .input::-ms-reveal {
+  display: none;
+}
+
+.reveal {
+  position: absolute;
+  /* Inside the border of the field. */
+  inset: 1px 1px 1px auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 1px);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.reveal:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.reveal:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Above, where it does not cover the button that sends the form. */
+.reveal > .tip {
+  top: auto;
+  bottom: calc(100% + var(--space-1));
+}
+
+.reveal[aria-pressed='true'] :is(.icon-eye, .to-show),
+.reveal[aria-pressed='false'] :is(.icon-eye-off, .to-hide) {
+  display: none;
 }
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: var(--target-min);
+  gap: var(--space-2);
+  min-height: 36px;
   padding: 0 var(--space-4);
   border: var(--hairline) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
-  font-weight: 600;
+  font-size: var(--text-ui);
+  line-height: 20px;
+  font-weight: 500;
   text-decoration: none;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-standard);
@@ -442,6 +600,37 @@ label {
 
 .btn:hover {
   background: var(--surface-2);
+}
+
+.btn:active {
+  background: var(--accent-soft);
+}
+
+/* On its way: a ring in the place of the icon. */
+.btn[aria-busy]::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: turn 800ms linear infinite;
+}
+
+.btn[aria-busy] > svg {
+  display: none;
+}
+
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn[aria-busy]::before {
+    animation: none;
+  }
 }
 
 .btn-primary {
@@ -454,6 +643,15 @@ label {
   background: color-mix(in oklab, var(--accent), var(--text) 14%);
 }
 
+.btn-primary:active {
+  background: color-mix(in oklab, var(--accent), var(--text) 24%);
+}
+
+.sign-in {
+  margin-left: var(--space-1);
+  padding-inline: var(--space-3);
+}
+
 form .btn {
   margin-top: var(--space-2);
 }
@@ -464,7 +662,7 @@ form .btn {
 }
 
 /* The help below a field belongs to it. */
-.input:has(+ .hint) {
+:is(.input, .reveal-field):has(+ .hint) {
   margin-bottom: var(--space-1);
 }
 
@@ -496,7 +694,7 @@ form .btn {
   font-weight: 600;
 }
 
-a:not(.btn, .header-control, .skip-link) {
+a:not(.btn, .header-control, .skip-link, .menu-item) {
   color: var(--accent);
   font-weight: 600;
 }
@@ -522,9 +720,13 @@ a:not(.btn, .header-control, .skip-link) {
   line-height: 18px;
 }
 
-/* ---------- account: one card with three parts ---------- */
+/* ---------- account page: one card with a part for each thing ---------- */
 .wide {
   max-width: 560px;
+}
+
+.back {
+  margin-bottom: var(--space-5);
 }
 
 section {
@@ -594,10 +796,35 @@ section form {
 }
 
 @media (pointer: coarse), (width < 600px) {
+  .brand,
+  .header-control.account-button,
   .header-control,
-  .menu-item {
+  .menu-item,
+  .input,
+  .btn {
     min-height: var(--target-min);
+  }
+
+  .header-control.account-button,
+  .header-control {
     min-width: var(--target-min);
+  }
+
+  /* Below 16 px, Safari on a phone zooms into the field. */
+  .input {
+    font-size: var(--text-md);
+  }
+
+  .reveal {
+    width: var(--target-min);
+  }
+
+  :is(.menu-root[data-menu='account'], .account-plain) :is(.menu, .tip) {
+    top: calc(100% + var(--space-2));
+  }
+
+  html.js .reveal-field > .input {
+    padding-right: 48px;
   }
 }
 

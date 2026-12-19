@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { type IncomingMessage, type Server, createServer } from 'node:http';
+import AxeBuilder from '@axe-core/playwright';
 import { type Page, test as base, expect } from '@playwright/test';
 import { DATABASE, MAIL, NETWORK, TEMPLATE, docker, dsn } from './docker.ts';
 import { CLIENT, type Provider, startProvider } from './provider.ts';
@@ -67,6 +68,7 @@ export const test = base.extend<{ stack: Stack }>({
         `AUTH_ALLOWED_ORIGINS=${app}`,
         `AUTH_ADMIN_URL=${app}/admin`,
         `AUTH_HOME_URL=${app}/`,
+        `AUTH_LANDING_URL=${app}/landing`,
         'AUTH_DEV_MODE=true',
         `AUTH_SMTP_URL=smtp://${MAIL}:1025`,
         `AUTH_GOOGLE_ISSUER=${google.issuer}`,
@@ -122,6 +124,15 @@ export function newLink(stack: Stack, kind: 'invitations' | 'setup', login: stri
 /** The claims of a token, not verified. */
 export const decodeJwt = (token: string): { perms: string[] } =>
   JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { perms: string[] };
+
+export async function noSeriousProblem(page: Page, name: string): Promise<void> {
+  // A menu that fades in has too little contrast for a moment.
+  await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+  const found = serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+  expect(found, name).toEqual([]);
+}
 
 /** The same new credentials in both fields of a form. */
 export async function fillNew(page: Page, password: string): Promise<void> {

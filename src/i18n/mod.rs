@@ -54,6 +54,12 @@ pub fn tr(key: impl Into<String>) -> Both {
     Both(key.into())
 }
 
+/// The name of a role that this service came with. `None`: somebody made it, and only its code is known here.
+pub fn role(code: &str) -> Option<Both> {
+    let key = format!("role.{code}");
+    (t(&key, Lang::Id) != key).then_some(Both(key))
+}
+
 pub struct Both(String);
 
 impl fmt::Display for Both {
@@ -117,7 +123,7 @@ mod tests {
         let mut used: Vec<_> = starts.iter().flat_map(|start| keys_after(start)).collect();
         // The menu macro of `base.html` puts its whole keys together.
         used.retain(|key| !key.is_empty());
-        used.extend(["lang.", "theme."].map(String::from));
+        used.extend(["lang.", "theme.", "role."].map(String::from));
         // The titles of the pages are fields, not calls.
         used.extend(["sign_in.title", "signed_out.title", "error."].map(String::from));
         used.extend(["forgot.title", "account.title"].map(String::from));

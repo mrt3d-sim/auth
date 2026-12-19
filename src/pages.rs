@@ -15,13 +15,15 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::{
-    App, accounts, answer, audit, cookies, hash,
+    App,
+    accounts::{self, Person},
+    answer, audit, cookies, hash,
     i18n::{self, Lang},
     icons,
     limit::Taken,
     return_to,
     session::{self, Session, hex, sha256},
-    session_api::{Visit, address, start_page, with_session},
+    session_api::{Visit, address, claims, start_page, with_session},
 };
 
 /// Runs before any style; `base.html` has it inline.
@@ -35,6 +37,8 @@ pub struct Visitor {
     chosen: bool,
     /// Checked.
     pub return_to: Option<Url>,
+    /// For the header only, as the access token says it: no page waits for the database to show a name.
+    person: Option<Person>,
     pub problem: Option<&'static str>,
     /// What just worked, after a form.
     pub done: Option<&'static str>,
@@ -46,7 +50,10 @@ pub struct Visitor {
 
 impl Visitor {
     fn new(app: &App, query: &str, headers: &HeaderMap) -> Self {
-        let mut visitor = Self::default();
+        let mut visitor = Self {
+            person: claims(app, headers).map(Person::from),
+            ..Self::default()
+        };
         if let Some(lang) = cookies::read(headers, cookies::LANG).and_then(Lang::parse) {
             visitor.lang = lang;
         }
@@ -132,6 +139,15 @@ pub struct Frame {
     pub title: String,
     /// This page in the other language, for a browser without JavaScript.
     pub other_lang: String,
+    /// Where the mark leads.
+    pub landing: Url,
+    pub admin: Url,
+    pub account: String,
+    pub return_to: Option<String>,
+    /// Who is signed in. A page that knows it better than the access token sets it.
+    pub person: Option<Person>,
+    /// For everybody else. `None` on a page that signs in itself.
+    pub sign_in: Option<String>,
 }
 
 impl Frame {
@@ -159,6 +175,12 @@ pub fn render<T: Template>(
         nonce: nonce.clone(),
         title: title.into(),
         other_lang: address("", &parameters),
+        landing: app.config.landing_url.clone(),
+        admin: app.config.admin_url.clone(),
+        account: address("/account", &[("return_to", visitor.return_to())]),
+        return_to: visitor.return_to().map(str::to_owned),
+        person: visitor.person.clone(),
+        sign_in: Some(address("/sign-in", &[("return_to", visitor.return_to())])),
     });
     let html = match page.render() {
         Ok(html) => html,
@@ -209,7 +231,11 @@ fn show_sign_in(
     problem: Option<&str>,
 ) -> Response {
     render(app, visitor, status, "sign_in.title", |frame| SignIn {
-        frame,
+        frame: Frame {
+            person: None,
+            sign_in: None,
+            ..frame
+        },
         return_to: visitor.return_to(),
         login,
         problem,
@@ -375,7 +401,12 @@ pub async fn signed_out(State(app): State<App>, visitor: Visitor) -> Response {
         StatusCode::OK,
         "signed_out.title",
         |frame| SignedOut {
-            frame,
+            // The cookies may still be there when somebody opens this page by its address.
+            frame: Frame {
+                person: None,
+                sign_in: None,
+                ..frame
+            },
             back: return_to.unwrap_or(app.config.home_url.as_str()),
             sign_in: address("/sign-in", &[("return_to", return_to)]),
         },

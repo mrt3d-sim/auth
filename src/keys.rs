@@ -55,6 +55,20 @@ pub struct Claims {
     pub exp: i64,
 }
 
+/// As they were when the token was made: enough to say on a page who is signed in, and for nothing else.
+impl From<Claims> for Person {
+    fn from(claims: Claims) -> Self {
+        Self {
+            id: claims.sub,
+            display_name: claims.name.unwrap_or_else(|| claims.login.clone()),
+            login: claims.login,
+            security_version: claims.ver,
+            roles: claims.roles.unwrap_or_default(),
+            permissions: claims.perms,
+        }
+    }
+}
+
 /// Not `Debug`: it holds the private key.
 pub struct SigningKey {
     kid: String,

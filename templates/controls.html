@@ -1,0 +1,25 @@
+{# A field for credentials with its button. `rule`: for new ones. `told`: the message above the form is about it. One attribute per line: check-secrets refuses a quoted value
+   beside the word. #}
+{% macro credentials(id, name, label, autocomplete, rule, wrong, focus, told) %}
+<label id="label-{{ id }}" for="{{ id }}">{{ label }}</label>
+<div class="reveal-field">
+  <input
+    class="input"
+    id="{{ id }}"
+    name="{{ name }}"
+    type="password"
+    autocomplete="{{ autocomplete }}"
+    autocapitalize="off"
+    spellcheck="false"
+    {% if rule %}minlength="15" maxlength="256"{% endif %}
+    {% if wrong %}aria-invalid="true"{% endif %}
+    {% if rule || told %}aria-describedby="{% if rule %}rule{% endif %}{% if told %} problem{% endif %}"{% endif %}
+    {% if focus %}autofocus{% endif %}
+    required
+  >
+  <button type="button" class="reveal" aria-pressed="false" aria-controls="{{ id }}" aria-describedby="label-{{ id }}">
+    {{ icons::icon("eye", 18) }}{{ icons::icon("eye-off", 18) }}
+    <span class="tip"><span class="to-show">{{ i18n::tr("credentials.show") }}</span><span class="to-hide">{{ i18n::tr("credentials.hide") }}</span></span>
+  </button>
+</div>
+{% endmacro %}

@@ -55,6 +55,14 @@ impl Person {
     pub fn uses_admin(&self) -> bool {
         self.permissions.iter().any(|code| code != "sim.control")
     }
+
+    /// Of the first and the last word of the display name.
+    pub fn initials(&self) -> String {
+        let mut words = self.display_name.split_whitespace();
+        let ends = [words.next(), words.next_back()];
+        let letters = ends.into_iter().flatten().filter_map(|w| w.chars().next());
+        letters.flat_map(char::to_uppercase).collect()
+    }
 }
 
 /// Which rows of a list to read.
@@ -352,6 +360,26 @@ mod tests {
         assert_eq!(normal_login(" Dida.P ").as_deref(), Some("dida.p"));
         for text in ["", " ", "a b", "a\0", "é", &"x".repeat(65)] {
             assert_eq!(normal_login(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn initials_are_one_or_two_letters() {
+        for (name, initials) in [
+            ("Rani Wijaya", "RW"),
+            ("operator.one", "O"),
+            (" ébé  de la Çam ", "ÉÇ"),
+            ("李 小龙", "李小"),
+        ] {
+            let person = Person {
+                id: Uuid::nil(),
+                login: String::new(),
+                display_name: name.into(),
+                security_version: 1,
+                roles: vec![],
+                permissions: vec![],
+            };
+            assert_eq!(person.initials(), initials);
         }
     }
 

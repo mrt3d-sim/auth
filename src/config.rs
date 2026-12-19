@@ -26,6 +26,8 @@ pub struct Config {
     /// The landing page of a person who may use the admin, and of everybody else.
     pub admin_url: Url,
     pub home_url: Url,
+    /// Where the mark in the header leads.
+    pub landing_url: Url,
     /// The domain that all apps share. `None`: the access cookie belongs to the host of this service.
     pub cookie_domain: Option<String>,
     /// `None`: in `key_file`, or only in `dev_mode` one that the service makes at start.
@@ -75,6 +77,10 @@ impl Config {
             .ok_or("AUTH_ADMIN_URL must be a URL with an origin of AUTH_ALLOWED_ORIGINS")?;
         let home_url = url("AUTH_HOME_URL", "http://localhost:5173/")
             .ok_or("AUTH_HOME_URL must be a URL with an origin of AUTH_ALLOWED_ORIGINS")?;
+        let landing_url = Url::parse(&or("AUTH_LANDING_URL", "http://localhost:4321/"))
+            .ok()
+            .filter(|url| matches!(url.scheme(), "http" | "https"))
+            .ok_or("AUTH_LANDING_URL must be a URL like http://localhost:4321/")?;
         let cookie_domain = value("AUTH_COOKIE_DOMAIN");
         if let Some(domain) = &cookie_domain
             && !covers(domain, &public_origin)
@@ -135,6 +141,7 @@ impl Config {
                 .ok_or("AUTH_GRPC_ADDR must be an IP address and a port, like 0.0.0.0:9083")?,
             admin_url,
             home_url,
+            landing_url,
             cookie_domain,
             signing_key: key("AUTH_SIGNING_KEY")
                 .ok_or("AUTH_SIGNING_KEY must be a value that `auth key generate` printed")?,
@@ -212,6 +219,7 @@ mod tests {
             "AUTH_ALLOWED_ORIGINS",
             "AUTH_ADMIN_URL",
             "AUTH_HOME_URL",
+            "AUTH_LANDING_URL",
             "AUTH_COOKIE_DOMAIN",
             "AUTH_SIGNING_KEY",
             "AUTH_SIGNING_KEY_PREVIOUS",
@@ -242,6 +250,7 @@ mod tests {
             );
             assert_eq!(config.admin_url.as_str(), "http://localhost:8082/admin");
             assert_eq!(config.home_url.as_str(), "http://localhost:5173/");
+            assert_eq!(config.landing_url.as_str(), "http://localhost:4321/");
             assert_eq!(config.cookie_domain, None);
             assert!(config.signing_key.is_none() && config.previous_key.is_none());
             assert!(!config.https() && !config.dev_mode);
@@ -354,6 +363,7 @@ mod tests {
                 &["/admin", "http://localhost:9999/admin", "javascript:a"],
             ),
             ("AUTH_HOME_URL", &["home", "https://example.org/"]),
+            ("AUTH_LANDING_URL", &["/", "localhost:4321", "javascript:a"]),
             (
                 "AUTH_COOKIE_DOMAIN",
                 &["localhost", ".example.org", "example.org", "a; Secure"],
