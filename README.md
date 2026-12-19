@@ -109,6 +109,9 @@ refresh by themselves. A key that the service made goes away with its container.
 - **Links** for an invitation or for new credentials work once. An admin gets one for 72 hours, the page `/forgot` mails one for an hour. The
   code is 32 random bytes; the database has only its hash, and the log only the route. A link from `/forgot` stands beside one that an
   admin made and never ends it, because anybody can ask for one.
+- **A link does nothing that its maker could not do now.** It stops working when they are disabled, lose the right to make it, or no
+  longer hold everything that the account or the offered roles hold. Another address or a disabled account ends its open links.
+- **A set-up link leaves one way in**, the one that was chosen: credentials remove the Google account, and the other way round.
 - **`/forgot`** gives the same answer for every name, in the same time: 3 messages per name and then one in 10 minutes, over all 20 and then
   one per minute. Without a mail server the page names an owner instead.
 - **`/account`** is for everybody who is signed in: display name, credentials (the old ones are asked, all other sessions end), the
@@ -129,6 +132,8 @@ refresh by themselves. A key that the service made goes away with its container.
 - **Sessions** end after 12 hours without use and 7 days after sign-in. The refresh token works once; the database has only its
   hash. One that comes back more than 10 seconds later ends the session, because then there is a copy. Within 10 seconds
   it is another tab.
+- **Cookies:** over https the refresh cookie is `__Host-mrt3d_refresh`, which no other site of the domain can set; over http it is
+  `mrt3d_refresh`.
 - **Origin:** every POST needs the `Origin` of an app or of this service. Only `GET /v1/session` and `POST /v1/session/refresh` can be
   read by scripts of the apps.
 - **Headers:** a content security policy with a nonce, no framing, `no-store`, `Referrer-Policy: strict-origin`.
@@ -146,8 +151,8 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | `user.updated` | Display name or address |
 | `user.roles_changed` | With `added` and `removed` |
 | `user.disabled`, `user.enabled`, `user.deleted` | Status. A deleted account keeps its username and its rows |
-| `user.credentials_changed` | On the account page, by a set-up link or on the command line |
-| `user.google_linked`, `user.google_unlinked` | On the account page; linked also by an invitation or a set-up link |
+| `user.credentials_changed` | On the account page, by a set-up link or on the command line. With `removed` when a set-up link left only Google |
+| `user.google_linked`, `user.google_unlinked` | On the account page or by a set-up link; linked also by an invitation |
 | `setup_link.created` | By an admin, or on `/forgot` (then without an actor) |
 | `role.created`, `role.renamed`, `role.deleted` | Roles |
 | `role.permissions_changed` | With `added` and `removed` |
