@@ -1,0 +1,138 @@
+//! The router and what its handlers share.
+
+use std::{sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Request, State},
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+use sqlx::{PgPool, migrate::MigrateError};
+use tokio::time::timeout;
+
+use crate::{assets, config::Config, keys::Keys, limit::Limiter, log, pages, session_api};
+
+/// A request never waits longer for the database.
+pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Runs the embedded migrations. The database is shared, so SQLx's own table lives in `auth` too.
+pub async fn migrate(pool: &PgPool) -> Result<(), MigrateError> {
+    let mut migrator = sqlx::migrate!();
+    migrator.create_schema("auth");
+    migrator.dangerous_set_table_name("auth._sqlx_migrations");
+    migrator.run(pool).await
+}
+
+#[derive(Clone)]
+pub struct App {
+    pub pool: PgPool,
+    pub config: Arc<Config>,
+    pub keys: Arc<Keys>,
+    pub limiter: Arc<Limiter>,
+}
+
+pub fn router(pool: PgPool, config: Config, keys: Keys) -> Router {
+    let app = App {
+        pool,
+        config: Arc::new(config),
+        keys: Arc::new(keys),
+        limiter: Arc::new(Limiter::new()),
+    };
+    // The only routes that a script of another app may call.
+    let for_scripts = Router::new()
+        .route("/v1/session", get(session_api::session))
+        .route("/v1/session/refresh", post(session_api::refresh))
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            session_api::allow_apps,
+        ));
+    Router::new()
+        .route("/", get(Redirect::to("/sign-in")))
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
+        .route("/.well-known/jwks.json", get(session_api::key_set))
+        .route("/assets/{name}", get(assets::asset))
+        .route("/sign-in", get(pages::sign_in_page).post(pages::sign_in))
+        .route("/signed-out", get(pages::signed_out))
+        .route("/v1/session/resume", get(session_api::resume))
+        .route("/v1/session/sign-out", post(session_api::sign_out))
+        .merge(for_scripts)
+        .fallback(pages::not_found)
+        .layer(DefaultBodyLimit::max(8 * 1024))
+        .layer(middleware::from_fn_with_state(app.clone(), known_origin))
+        .layer(middleware::from_fn(safe_headers))
+        .with_state(app)
+        .layer(middleware::from_fn(log::request_id))
+}
+
+/// Middleware: a request that can change something must come from a page of this service or of an app.
+async fn known_origin(State(app): State<App>, request: Request, next: Next) -> Response {
+    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    let config = &app.config;
+    let origin = request.headers().get(header::ORIGIN);
+    let known = origin.is_some_and(|origin| {
+        let mut all = config.allowed_origins.iter().chain([&config.public_origin]);
+        all.any(|known| *origin == **known)
+    });
+    if reads || known {
+        return next.run(request).await;
+    }
+    if request.uri().path().starts_with("/v1/") {
+        return refusal(
+            StatusCode::FORBIDDEN,
+            "origin",
+            "this origin may not call auth",
+        );
+    }
+    pages::foreign_origin(&app, request.headers())
+}
+
+/// Middleware: nothing is kept by a browser or on the way unless the handler says so.
+async fn safe_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+/// `ErrorBody` of the contract.
+pub fn refusal(status: StatusCode, reason: &str, message: &str) -> Response {
+    let body = json!({ "reason": reason, "message": message });
+    (status, Json(body)).into_response()
+}
+
+async fn healthz() -> Json<Value> {
+    Json(json!({ "status": "ok" }))
+}
+
+async fn readyz(State(app): State<App>) -> (StatusCode, Json<Value>) {
+    let (code, status, postgres) = match answer(sqlx::query("SELECT 1").execute(&app.pool)).await {
+        Some(_) => (StatusCode::OK, "ready", "ok"),
+        None => (StatusCode::SERVICE_UNAVAILABLE, "not_ready", "fail"),
+    };
+    (
+        code,
+        Json(json!({ "status": status, "checks": { "postgres": postgres } })),
+    )
+}
+
+/// The result of a query, or `None` (the cause is logged) when the database fails or is too slow.
+pub async fn answer<T>(query: impl Future<Output = Result<T, sqlx::Error>>) -> Option<T> {
+    let error = match timeout(ANSWER_TIMEOUT, query).await {
+        Ok(Ok(value)) => return Some(value),
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => format!("no answer within {ANSWER_TIMEOUT:?}"),
+    };
+    tracing::error!(error, "the database does not answer");
+    None
+}

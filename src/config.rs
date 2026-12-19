@@ -1,0 +1,283 @@
+use std::net::SocketAddr;
+
+use sqlx::postgres::PgConnectOptions;
+use url::Url;
+
+use crate::{keys::SigningKey, return_to};
+
+/// Not `Debug` on purpose: the connection options hold the DSN, which must never reach a log. The same is true of the
+/// signing keys.
+pub struct Config {
+    pub postgres: PgConnectOptions,
+    pub addr: SocketAddr,
+    /// The origin of this service as a browser sees it, and the issuer in its tokens.
+    pub public_origin: String,
+    /// The apps: where a person may be sent back to, and whose pages may post here.
+    pub allowed_origins: Vec<String>,
+    /// The landing page of a person who may use the admin, and of everybody else.
+    pub admin_url: Url,
+    pub home_url: Url,
+    /// The domain that all apps share. `None`: the access cookie belongs to the host of this service.
+    pub cookie_domain: Option<String>,
+    /// `None`: the service makes one at start.
+    pub signing_key: Option<SigningKey>,
+    pub previous_key: Option<SigningKey>,
+}
+
+impl Config {
+    /// Reads the `AUTH_*` variables through `variable`; an empty value counts as unset.
+    pub fn new(variable: impl Fn(&str) -> Option<String>) -> Result<Self, &'static str> {
+        let value = |name| variable(name).filter(|v| !v.is_empty());
+        let or = |name, default: &str| value(name).unwrap_or_else(|| default.into());
+
+        let dsn = value("AUTH_POSTGRES_DSN").ok_or("AUTH_POSTGRES_DSN is not set")?;
+        // SQLx accepts any URL scheme here, so a DSN of another database would pass.
+        if !dsn.starts_with("postgres://") && !dsn.starts_with("postgresql://") {
+            return Err("AUTH_POSTGRES_DSN must start with postgres:// or postgresql://");
+        }
+        let public_origin = or("AUTH_PUBLIC_ORIGIN", "http://localhost:8083");
+        if !is_origin(&public_origin) {
+            return Err("AUTH_PUBLIC_ORIGIN must be an origin like http://localhost:8083");
+        }
+        let allowed_origins: Vec<_> = or(
+            "AUTH_ALLOWED_ORIGINS",
+            "http://localhost:8082,http://localhost:5173,http://localhost:5174",
+        )
+        .split(',')
+        .map(|origin| origin.trim().to_owned())
+        .collect();
+        if !allowed_origins.iter().all(|origin| is_origin(origin)) {
+            return Err(
+                "AUTH_ALLOWED_ORIGINS must be origins like http://localhost:5173, separated by commas",
+            );
+        }
+        let url = |name, default| return_to::checked(&or(name, default), &allowed_origins);
+        let admin_url = url("AUTH_ADMIN_URL", "http://localhost:8082/admin")
+            .ok_or("AUTH_ADMIN_URL must be a URL with an origin of AUTH_ALLOWED_ORIGINS")?;
+        let home_url = url("AUTH_HOME_URL", "http://localhost:5173/")
+            .ok_or("AUTH_HOME_URL must be a URL with an origin of AUTH_ALLOWED_ORIGINS")?;
+        let cookie_domain = value("AUTH_COOKIE_DOMAIN");
+        if let Some(domain) = &cookie_domain
+            && !covers(domain, &public_origin)
+        {
+            return Err(
+                "AUTH_COOKIE_DOMAIN must be a domain like example.org that AUTH_PUBLIC_ORIGIN is in",
+            );
+        }
+        let key = |name| match value(name) {
+            None => Some(None),
+            Some(text) => SigningKey::parse(&text).map(Some),
+        };
+        Ok(Self {
+            postgres: dsn
+                .parse()
+                .map_err(|_| "AUTH_POSTGRES_DSN is not a valid PostgreSQL URL")?,
+            addr: or("AUTH_ADDR", "0.0.0.0:8083")
+                .parse()
+                .map_err(|_| "AUTH_ADDR must be an IP address and a port, like 0.0.0.0:8083")?,
+            admin_url,
+            home_url,
+            cookie_domain,
+            signing_key: key("AUTH_SIGNING_KEY")
+                .ok_or("AUTH_SIGNING_KEY must be a value that `auth key generate` printed")?,
+            previous_key: key("AUTH_SIGNING_KEY_PREVIOUS").ok_or(
+                "AUTH_SIGNING_KEY_PREVIOUS must be a value that `auth key generate` printed",
+            )?,
+            public_origin,
+            allowed_origins,
+        })
+    }
+
+    pub fn https(&self) -> bool {
+        self.public_origin.starts_with("https://")
+    }
+}
+
+/// Exactly as a browser writes it in `Origin`, because it is compared as text.
+fn is_origin(text: &str) -> bool {
+    Url::parse(text).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && !text.contains('*')
+            && url.origin().ascii_serialization() == text
+    })
+}
+
+/// Whether a browser takes a cookie for `domain` from `origin`.
+fn covers(domain: &str, origin: &str) -> bool {
+    let host = origin.split("://").nth(1).unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default();
+    domain.contains('.')
+        && !domain.starts_with('.')
+        && host.parse::<std::net::IpAddr>().is_err()
+        && (host == domain || host.ends_with(&format!(".{domain}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::{Keys, generate};
+
+    const DSN: &str = "postgres://mrt3d@db.example:5433/content?sslmode=disable";
+
+    /// The config of a valid DSN and the given variables.
+    fn config(variables: &[(&str, &str)]) -> Result<Config, &'static str> {
+        Config::new(|name| {
+            let dsn = ("AUTH_POSTGRES_DSN", DSN);
+            let mut all = variables.iter().chain([&dsn]);
+            all.find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        })
+    }
+
+    #[test]
+    fn unset_and_empty_values_have_defaults() {
+        let names = [
+            "AUTH_ADDR",
+            "AUTH_PUBLIC_ORIGIN",
+            "AUTH_ALLOWED_ORIGINS",
+            "AUTH_ADMIN_URL",
+            "AUTH_HOME_URL",
+            "AUTH_COOKIE_DOMAIN",
+            "AUTH_SIGNING_KEY",
+            "AUTH_SIGNING_KEY_PREVIOUS",
+        ];
+        for variables in [vec![], names.map(|name| (name, "")).to_vec()] {
+            let config = config(&variables).ok().unwrap();
+            assert_eq!(config.postgres.get_host(), "db.example");
+            assert_eq!(config.addr.to_string(), "0.0.0.0:8083");
+            assert_eq!(config.public_origin, "http://localhost:8083");
+            assert_eq!(
+                config.allowed_origins,
+                [
+                    "http://localhost:8082",
+                    "http://localhost:5173",
+                    "http://localhost:5174"
+                ]
+            );
+            assert_eq!(config.admin_url.as_str(), "http://localhost:8082/admin");
+            assert_eq!(config.home_url.as_str(), "http://localhost:5173/");
+            assert_eq!(config.cookie_domain, None);
+            assert!(config.signing_key.is_none() && config.previous_key.is_none());
+            assert!(!config.https());
+        }
+        assert_eq!(
+            Config::new(|_| None).err(),
+            Some("AUTH_POSTGRES_DSN is not set")
+        );
+    }
+
+    #[test]
+    fn hosted_values() {
+        let key = generate().unwrap();
+        let config = config(&[
+            ("AUTH_PUBLIC_ORIGIN", "https://auth.example.org"),
+            (
+                "AUTH_ALLOWED_ORIGINS",
+                "https://cms.example.org, https://app.example.org",
+            ),
+            ("AUTH_ADMIN_URL", "https://cms.example.org/admin"),
+            ("AUTH_HOME_URL", "https://app.example.org"),
+            ("AUTH_COOKIE_DOMAIN", "example.org"),
+            ("AUTH_SIGNING_KEY", &key),
+            ("AUTH_SIGNING_KEY_PREVIOUS", &key),
+        ])
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert!(config.https());
+        assert_eq!(config.allowed_origins[1], "https://app.example.org");
+        assert_eq!(config.home_url.as_str(), "https://app.example.org/");
+        assert!(config.signing_key.is_some() && config.previous_key.is_some());
+    }
+
+    /// `Debug` would put the keys and the DSN into a log one day.
+    #[test]
+    fn what_holds_a_key_is_not_debug() {
+        trait Fallback {
+            const DEBUG: bool = false;
+        }
+        impl<T> Fallback for T {}
+        struct Is<T>(std::marker::PhantomData<T>);
+        impl<T: std::fmt::Debug> Is<T> {
+            const DEBUG: bool = true;
+        }
+        const { assert!(Is::<String>::DEBUG) };
+        const { assert!(!Is::<Config>::DEBUG) };
+        const { assert!(!Is::<SigningKey>::DEBUG) };
+        const { assert!(!Is::<Keys>::DEBUG) };
+        const { assert!(!Is::<crate::session::Session>::DEBUG) };
+        const { assert!(!Is::<crate::pages::Credentials>::DEBUG) };
+    }
+
+    #[test]
+    fn rejects_invalid_values() {
+        for (name, values) in [
+            (
+                "AUTH_POSTGRES_DSN",
+                &[
+                    "",
+                    "localhost:5432",
+                    "mysql://mrt3d@localhost/mrt3d",
+                    "postgres://mrt3d@localhost:port/mrt3d",
+                    "postgres://mrt3d@localhost/mrt3d?sslmode=maybe",
+                ][..],
+            ),
+            (
+                "AUTH_ADDR",
+                &["8083", ":8083", "localhost:8083", "0.0.0.0:99999"],
+            ),
+            (
+                "AUTH_PUBLIC_ORIGIN",
+                &["*", "http://localhost:8083/", "localhost:8083"],
+            ),
+            (
+                "AUTH_ALLOWED_ORIGINS",
+                &[
+                    "*",
+                    "null",
+                    "localhost:5173",
+                    "http://localhost:5173/",
+                    "http://localhost:5173,",
+                    "http://localhost:5173,*",
+                    "http://*.example.org",
+                    "HTTP://localhost:5173",
+                    "http://Localhost:5173",
+                    "http://example.org:80",
+                    "https://example.org:443",
+                    "http://u@example.org",
+                    "http://example.org?a",
+                    "ftp://example.org",
+                ],
+            ),
+            (
+                "AUTH_ADMIN_URL",
+                &["/admin", "http://localhost:9999/admin", "javascript:a"],
+            ),
+            ("AUTH_HOME_URL", &["home", "https://example.org/"]),
+            (
+                "AUTH_COOKIE_DOMAIN",
+                &["localhost", ".example.org", "example.org", "a; Secure"],
+            ),
+            ("AUTH_SIGNING_KEY", &["x", "AAAA"]),
+            ("AUTH_SIGNING_KEY_PREVIOUS", &["x"]),
+        ] {
+            for value in values {
+                let error = config(&[(name, value)]).err();
+                assert!(
+                    error.is_some_and(|error| error.starts_with(name)),
+                    "{value}: {error:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cookie_domain_is_a_parent_of_the_host() {
+        for (domain, origin, good) in [
+            ("example.org", "https://auth.example.org", true),
+            ("example.org", "https://example.org:8443", true),
+            ("ample.org", "https://example.org", false),
+            ("0.0.1", "http://127.0.0.1:8083", false),
+        ] {
+            assert_eq!(covers(domain, origin), good, "{domain} {origin}");
+        }
+    }
+}
