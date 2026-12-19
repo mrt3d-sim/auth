@@ -633,13 +633,37 @@ async fn nobody_gives_what_they_do_not_hold() {
     );
     // What the role has already is not given.
     lead.roles
-        .update_role_permissions(matrix(
-            "editor",
-            &["content.view", "sim.control"],
-            &["releases.view"],
-        ))
+        .update_role_permissions(matrix("editor", &["content.view", "sim.control"], &[]))
         .await
         .unwrap();
+    // Nor does anybody take away what they do not hold: from a role, or with the role.
+    is(
+        lead.roles
+            .update_role_permissions(matrix("editor", &[], &["sim.control", "releases.view"]))
+            .await,
+        DENIED,
+        "permission_not_held",
+    );
+    run(&pool, "INSERT INTO auth.role_permissions (role_code, permission_code) VALUES ('lead', 'roles.delete')")
+        .await
+        .unwrap();
+    let remove = |code: &str| DeleteRoleRequest {
+        role_code: code.into(),
+    };
+    is(
+        lead.roles.delete_role(remove("editor")).await,
+        DENIED,
+        "permission_not_held",
+    );
+    let editor = "SELECT permission_code FROM auth.role_permissions
+        WHERE role_code = 'editor' AND permission_code IN ('releases.view', 'sim.control') ORDER BY 1";
+    assert_eq!(texts(&pool, editor).await, ["releases.view", "sim.control"]);
+    // What the role does not have anyway, and what they hold themselves.
+    lead.roles
+        .update_role_permissions(matrix("editor", &[], &["releases.publish", "sim.control"]))
+        .await
+        .unwrap();
+    assert_eq!(texts(&pool, editor).await, ["releases.view"]);
 
     for answer in [
         lead.users
@@ -708,6 +732,7 @@ async fn nobody_gives_what_they_do_not_hold() {
         .create_role(role("helper", &["sim.control"]))
         .await
         .unwrap();
+    lead.roles.delete_role(remove("helper")).await.unwrap();
     // Nothing of a refused change stayed.
     let roles =
         "SELECT role_code FROM auth.role_permissions WHERE permission_code = 'releases.publish'";

@@ -183,7 +183,8 @@ pub async fn rename(change: &mut Change, code: &str, name: &str) -> Result<Role,
 
 pub async fn delete(change: &mut Change, code: &str) -> Result<(), Refusal> {
     change.actor.needs("roles.delete")?;
-    unlocked(change, code).await?;
+    let role = unlocked(change, code).await?;
+    change.actor.gives(&role.permissions)?;
     let in_use: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT FROM auth.user_roles WHERE role_code = $1) OR EXISTS (
              SELECT FROM auth.invitation_roles r JOIN auth.invitations i ON i.id = r.invitation_id
@@ -240,7 +241,7 @@ pub async fn update_permissions(
             !held.contains(code) && !difference.remove.contains(code)
         });
         let removed = sorted(&difference.remove, &|code| held.contains(code));
-        change.actor.gives(&added)?;
+        change.actor.gives(added.iter().chain(&removed))?;
         if added.is_empty() && removed.is_empty() {
             continue;
         }
