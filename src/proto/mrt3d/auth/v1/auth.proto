@@ -104,7 +104,8 @@ service UserService {
 
   // Needs `users.update`. Display name and e-mail. A person may change their own display name without it.
   // Another e-mail address, or none, ends open set-up links. One's own address is changed on the page
-  // `/account` of `auth`, with the current credentials; here it is refused with `self_forbidden`.
+  // `/account` of `auth`, with the current credentials or, for an account without any, within 15
+  // minutes after a sign-in with Google; here it is refused with `self_forbidden`.
   rpc UpdateUser(UpdateUserRequest) returns (UpdateUserResponse);
 
   // Needs `users.assign_roles`. Replaces the roles of an account. Refused with `last_owner` when it
@@ -112,10 +113,11 @@ service UserService {
   rpc SetUserRoles(SetUserRolesRequest) returns (SetUserRolesResponse);
 
   // Needs `users.update`. Makes a single-use link with which the person chooses new sign-in credentials.
-  // Using it ends their sessions and leaves only the way to sign in that was chosen there. An earlier
-  // link of an administrator stops working. The link also stops working when the account gets another
+  // Using it ends their sessions and leaves only the way to sign in that was chosen there. Earlier links,
+  // also one asked for on `/forgot`, stop working. The link also stops working when the account gets another
   // address, is disabled, or holds something that the person who made the link does not hold, and when
-  // that person is no longer active or may no longer make links. Refused with `not_active` for an
+  // that person is no longer active or may no longer make links. No message goes out, and `email_sent`
+  // is false, when the address was set by somebody who could not make this link now. Refused with `not_active` for an
   // account that is disabled or deleted, and with `self_forbidden` for one's own.
   rpc CreateSetupLink(CreateSetupLinkRequest) returns (CreateSetupLinkResponse);
 
@@ -128,8 +130,8 @@ service UserService {
   rpc EnableUser(EnableUserRequest) returns (EnableUserResponse);
 
   // Needs `users.delete`. Empties the account: e-mail, credentials, Google link and roles go; id and
-  // login stay, so that the login is never given to someone else. Cannot be undone. Same refusals
-  // as DisableUser.
+  // login stay, so that the login is never given to someone else. Cannot be undone. Ends the same
+  // sessions, links and invitations as DisableUser, with the same refusals.
   rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
 
   // Needs `users.view`. The sessions of an account that have not ended. A person may read their own.
