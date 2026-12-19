@@ -1,0 +1,104 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: auth
+    services:
+      postgres:
+        image: postgres:18.1-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_USER: mrt3d
+          POSTGRES_DB: mrt3d
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mrt3d"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: auth
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mrt3d-sim/platform
+          path: platform
+          token: ${{ secrets.PLATFORM_READ_TOKEN }}
+          persist-credentials: false
+      - name: check-secrets
+        env:
+          CHECK_SECRETS_EXTRA: ${{ secrets.CHECK_SECRETS_EXTRA }}
+        run: bash ../platform/scripts/check-secrets.sh .
+      - name: rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: auth
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: test
+        env:
+          AUTH_REQUIRE_INFRA: "1"
+          AUTH_REQUIRE_PLATFORM: "1"
+          AUTH_TEST_POSTGRES_DSN: postgres://mrt3d@localhost:5432/mrt3d?sslmode=disable
+        run: cargo test --locked
+      - name: cargo deny
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: auth/Cargo.toml
+
+  e2e:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: auth/e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: auth
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mrt3d-sim/platform
+          path: platform
+          token: ${{ secrets.PLATFORM_READ_TOKEN }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: docker build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: auth
+          load: true
+          tags: auth
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 11.9.0
+          package_json_file: auth/e2e/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26.13.1
+          cache: pnpm
+          cache-dependency-path: auth/e2e/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm sync:upstream --check
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm e2e
