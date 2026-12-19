@@ -517,12 +517,13 @@ async fn a_forgotten_account_gets_a_link_and_nobody_learns_whether_it_exists() {
     assert_eq!(texts(&pool, hours).await, ["1", "1"]);
 
     // Three links for one name, known or not, and then a break.
+    let mut browser = Browser::new(&router_with(&pool, &[("AUTH_SMTP_URL", &smtp)]));
     for name in ["edi", "nobody"] {
         let mut answers = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..4 {
             answers.push(browser.post("/forgot", &[("login", name)]).await.status);
         }
-        assert_eq!(answers, [303, 303, 429], "{name}");
+        assert_eq!(answers, [303, 303, 303, 429], "{name}");
     }
     db.drop().await;
 }

@@ -90,8 +90,8 @@ impl Allowance {
     }
 }
 
-impl Limiter {
-    pub fn new() -> Self {
+impl Default for Limiter {
+    fn default() -> Self {
         let unused = Allowance {
             full: Instant::now(),
             refused: false,
@@ -109,7 +109,9 @@ impl Limiter {
             }),
         }
     }
+}
 
+impl Limiter {
     /// One attempt to sign in. The same for a login that does not exist.
     pub fn take(&self, login: &str, known_device: bool) -> Taken {
         let now = Instant::now();
@@ -177,7 +179,8 @@ impl Limiter {
         allowed
     }
 
-    fn slot(&self, login: &str) -> usize {
+    /// Public for the tests, whose names must not meet in one slot by chance.
+    pub fn slot(&self, login: &str) -> usize {
         self.slot.hash_one(login) as usize % SLOTS
     }
 
@@ -200,7 +203,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn one_login_gets_a_burst_and_then_one_per_minute() {
-        let limiter = Limiter::new();
+        let limiter = Limiter::default();
         assert_eq!(takes(&limiter, "a", false), 5);
         advance(Duration::from_secs(59)).await;
         assert_eq!(takes(&limiter, "a", false), 0);
@@ -212,7 +215,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn many_logins_share_one_limit_but_a_known_device_gets_through() {
-        let limiter = Limiter::new();
+        let limiter = Limiter::default();
         let taken = (0..1000).filter(|i| limiter.take(&i.to_string(), false) == Taken::Yes);
         assert_eq!(taken.count(), 30);
         assert_ne!(limiter.take("owner", false), Taken::Yes);
@@ -223,15 +226,16 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn guesses_at_one_login_leave_the_others_alone() {
-        let limiter = Limiter::new();
+        let limiter = Limiter::default();
         takes(&limiter, "a", false);
-        // Another login can share the slot of "a", with a chance of 1 in 1024; three do not.
-        assert!((0..3).any(|i| limiter.take(&format!("b{i}"), false) == Taken::Yes));
+        let mut others = (0..).map(|i| format!("b{i}"));
+        let other = others.find(|b| limiter.slot(b) != limiter.slot("a"));
+        assert_eq!(limiter.take(&other.unwrap(), false), Taken::Yes);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_success_is_free() {
-        let limiter = Limiter::new();
+        let limiter = Limiter::default();
         for known_device in [false, true] {
             for _ in 0..100 {
                 assert_eq!(limiter.take("a", known_device), Taken::Yes);
@@ -243,7 +247,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn only_the_first_refusal_in_a_row_is_marked() {
-        let limiter = Limiter::new();
+        let limiter = Limiter::default();
         takes(&limiter, "b", true);
         for _ in 0..5 {
             limiter.take("a", false);
@@ -257,7 +261,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn links_are_rare_per_name_and_over_all() {
-        let limiter = Limiter::new();
+        let limiter = Limiter::default();
         let count = |name: &str| (0..10).filter(|_| limiter.take_link(name)).count();
         assert_eq!(count("a"), 3);
         let others = (0..100).filter(|i| limiter.take_link(&i.to_string()));
@@ -268,7 +272,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn unknown_refresh_tokens_do_not_slow_a_session() {
-        let limiter = Limiter::new();
+        let limiter = Limiter::default();
         let count = |session| (0..100).filter(|_| limiter.take_refresh(session)).count();
         assert_eq!(count(None), 30);
         assert_eq!(count(Some("a")), 30);

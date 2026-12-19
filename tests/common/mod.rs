@@ -1,7 +1,7 @@
 #![allow(dead_code)] // Every test file uses another part of this one.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     io::Write,
     net::TcpListener,
@@ -54,7 +54,13 @@ pub fn app(pool: &PgPool, variables: &[(&str, &str)]) -> App {
     let config = config(variables);
     let key = SigningKey::parse(&generate().unwrap()).unwrap();
     let keys = Keys::new(key, None, &config.public_origin).unwrap();
-    App::new(pool.clone(), config, keys)
+    let mut app = App::new(pool.clone(), config, keys);
+    // Two names in one slot of the limiter share an allowance, with a chance of 1 in 1024 for each pair.
+    let names = ["olga", "edi", "otto", "nobody", "hunter2"];
+    while BTreeSet::from(names.map(|name| app.limiter.slot(name))).len() < names.len() {
+        app.limiter = Default::default();
+    }
+    app
 }
 
 /// A fresh database on the server of `AUTH_TEST_POSTGRES_DSN`, so a test never touches existing data.

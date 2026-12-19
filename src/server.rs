@@ -61,7 +61,7 @@ impl App {
             pool,
             config: Arc::new(config),
             keys: Arc::new(keys),
-            limiter: Arc::new(Limiter::new()),
+            limiter: Arc::new(Limiter::default()),
             events,
         }
     }
