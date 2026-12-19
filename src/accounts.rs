@@ -1,10 +1,20 @@
-//! Accounts: who a person is, what they may do, and what the command line can change.
+//! Accounts: who a person is, what they may do, and what the command line can change. The modules below hold what an
+//! administrator changes.
+
+pub mod links;
+pub mod roles;
+pub mod users;
 
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{audit, hash};
+use crate::{
+    access::{self, Refusal},
+    audit, hash,
+    session::{self, Which},
+};
 
 const MIN_PASSWORD: usize = 15;
 const MAX_PASSWORD: usize = 256;
@@ -39,6 +49,12 @@ impl Person {
     }
 }
 
+/// Which rows of a list to read.
+pub struct Slice {
+    pub limit: i64,
+    pub offset: i64,
+}
+
 /// As stored; `None` when no account can have this login.
 pub fn normal_login(text: &str) -> Option<String> {
     let login = text.trim().to_ascii_lowercase();
@@ -66,10 +82,14 @@ fn normal_name(text: &str) -> Option<String> {
     valid.then(|| name.to_owned())
 }
 
+/// Whether this can be a new password.
+pub fn fits(password: &str) -> bool {
+    (MIN_PASSWORD..=MAX_PASSWORD).contains(&password.chars().count())
+        && !password.contains(char::is_control)
+}
+
 async fn new_hash(password: String) -> Result<String, String> {
-    if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&password.chars().count())
-        || password.contains(char::is_control)
-    {
+    if !fits(&password) {
         return Err(format!(
             "a password is one line of {MIN_PASSWORD} to {MAX_PASSWORD} characters"
         ));
@@ -108,92 +128,92 @@ pub async fn create(
     if new.roles.is_empty() {
         return Err("an account needs at least one role".into());
     }
+    let roles: Vec<String> = new.roles.iter().map(|role| role.to_string()).collect();
     let known: Vec<String> = sqlx::query_scalar("SELECT code FROM auth.roles ORDER BY code")
         .fetch_all(pool)
         .await
         .map_err(text)?;
-    if let Some(role) = new
-        .roles
-        .iter()
-        .find(|role| !known.iter().any(|known| known == *role))
-    {
+    if let Some(role) = roles.iter().find(|role| !known.contains(role)) {
         let known = known.join(", ");
         return Err(format!("there is no role {role}; the roles are {known}"));
     }
     let hash = new_hash(password).await?;
 
     let created = async {
-        let mut tx = pool.begin().await?;
-        let id: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO auth.users (login, display_name, email, credential_hash)
-             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING id",
-        )
-        .bind(&login)
-        .bind(display_name)
-        .bind(email)
-        .bind(hash)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(id) = id else { return Ok(false) };
-        sqlx::query(
-            "INSERT INTO auth.user_roles (user_id, role_code) SELECT DISTINCT $1, unnest($2::text[])",
-        )
-        .bind(id)
-        .bind(new.roles)
-        .execute(&mut *tx)
-        .await?;
-        let target = id.to_string();
-        let detail = json!({ "roles": new.roles });
-        audit::record(
-            &mut tx,
-            None,
-            "user.created",
-            Some(("user", &target)),
-            detail,
-        )
-        .await?;
+        let mut tx = access::begin(pool).await?;
+        let row = Row {
+            login: &login,
+            display_name: &display_name,
+            email: email.as_deref(),
+            hash: Some(&hash),
+            roles: &roles,
+        };
+        insert(&mut tx, row, None, json!({ "roles": roles })).await?;
         tx.commit().await?;
-        Ok(true)
+        Ok(())
     };
-    match created.await.map_err(text)? {
-        true => Ok(login),
-        false => Err("another account has this username or e-mail address".into()),
+    match created.await {
+        Ok(()) => Ok(login),
+        Err(Refusal::Rule(_)) => Err("another account has this username or e-mail address".into()),
+        Err(Refusal::Database(error)) => Err(text(error)),
     }
+}
+
+/// Checked values for a new account.
+struct Row<'a> {
+    login: &'a str,
+    display_name: &'a str,
+    email: Option<&'a str>,
+    /// `None`: the person opens a set-up link first.
+    hash: Option<&'a str>,
+    roles: &'a [String],
+}
+
+/// Adds the account with its roles and its audit row. Only `LoginTaken` and `EmailTaken` are refusals.
+async fn insert(
+    db: &mut PgConnection,
+    row: Row<'_>,
+    actor: Option<Uuid>,
+    detail: serde_json::Value,
+) -> Result<Uuid, Refusal> {
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO auth.users (login, display_name, email, credential_hash)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(row.login)
+    .bind(row.display_name)
+    .bind(row.email)
+    .bind(row.hash)
+    .fetch_one(&mut *db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO auth.user_roles (user_id, role_code, assigned_by)
+         SELECT DISTINCT $1, unnest($2::text[]), $3",
+    )
+    .bind(id)
+    .bind(row.roles)
+    .bind(actor)
+    .execute(&mut *db)
+    .await?;
+    let target = id.to_string();
+    let target = Some(("user", target.as_str()));
+    audit::record(db, actor, "user.created", target, detail).await?;
+    Ok(id)
 }
 
 /// Gives an account new credentials on behalf of the command line, and ends what the old ones opened.
 pub async fn set_credentials(pool: &PgPool, login: &str, password: String) -> Result<(), String> {
     let hash = new_hash(password).await?;
     let changed = async {
-        let mut tx = pool.begin().await?;
+        let mut tx = access::begin(pool).await?;
         let id: Option<Uuid> = sqlx::query_scalar(
-            "UPDATE auth.users
-                SET credential_hash = $2, security_version = security_version + 1, updated_at = now()
-              WHERE login = $1 AND status <> 'deleted' RETURNING id",
+            "SELECT id FROM auth.users WHERE login = $1 AND status <> 'deleted'",
         )
         .bind(normal_login(login))
-        .bind(hash)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(id) = id else { return Ok(false) };
-        sqlx::query(
-            "UPDATE auth.sessions SET revoked_at = now(), revoke_reason = 'credentials_changed'
-              WHERE user_id = $1 AND revoked_at IS NULL",
-        )
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        // An open link could replace the new credentials again.
-        sqlx::query(
-            "UPDATE auth.setup_links SET revoked_at = now()
-              WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL",
-        )
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        let target = id.to_string();
-        let target = Some(("user", target.as_str()));
-        audit::record(&mut tx, None, "user.credentials_changed", target, json!({})).await?;
+        replace_credentials(&mut tx, id, &hash, None).await?;
         tx.commit().await?;
         Ok(true)
     };
@@ -201,6 +221,30 @@ pub async fn set_credentials(pool: &PgPool, login: &str, password: String) -> Re
         true => Ok(()),
         false => Err("there is no such account".into()),
     }
+}
+
+/// Stores new credentials and ends what the old ones opened: every session, and an open link that could replace the
+/// new ones again.
+async fn replace_credentials(
+    db: &mut PgConnection,
+    id: Uuid,
+    hash: &str,
+    actor: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE auth.users
+            SET credential_hash = $2, security_version = security_version + 1, updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(hash)
+    .execute(&mut *db)
+    .await?;
+    session::revoke(db, id, Which::All, "credentials_changed").await?;
+    links::revoke_setup(db, id).await?;
+    let target = id.to_string();
+    let target = Some(("user", target.as_str()));
+    audit::record(db, actor, "user.credentials_changed", target, json!({})).await
 }
 
 #[derive(Debug, PartialEq)]
@@ -257,27 +301,33 @@ pub async fn import_cms(pool: &PgPool) -> Result<Imported, String> {
         .ok_or_else(|| "this database has no table cms.users".into())
 }
 
-/// The person for whom the command line makes a token; only an active account gets one.
-pub async fn for_token(pool: &PgPool, login: &str) -> Result<Person, String> {
-    let find = async {
+/// Opens a session for a token of the command line; it ends with the token. Only an active account gets one.
+pub async fn for_token(
+    pool: &PgPool,
+    login: &str,
+) -> Result<(Person, Uuid, OffsetDateTime), String> {
+    let open = async {
         let mut tx = pool.begin().await?;
         let person: Option<Person> = sqlx::query_as(concat!(
             "SELECT ",
             person!(),
-            " FROM auth.users u WHERE u.login = $1 AND u.status = 'active'"
+            " FROM auth.users u WHERE u.login = $1 AND u.status = 'active' FOR UPDATE"
         ))
         .bind(normal_login(login))
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(person) = &person {
-            let target = person.id.to_string();
-            let target = Some(("user", target.as_str()));
-            audit::record(&mut tx, None, "token.minted", target, json!({})).await?;
-        }
+        let Some(person) = person else {
+            return Ok(None);
+        };
+        let (session, ends) =
+            session::insert(&mut tx, person.id, "command_line", "10 minutes", None).await?;
+        let target = person.id.to_string();
+        let target = Some(("user", target.as_str()));
+        audit::record(&mut tx, None, "token.minted", target, json!({})).await?;
         tx.commit().await?;
-        Ok(person)
+        Ok(Some((person, session, ends)))
     };
-    find.await
+    open.await
         .map_err(text)?
         .ok_or_else(|| "there is no active account with this username".into())
 }

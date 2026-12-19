@@ -214,3 +214,17 @@ async fn the_key_id_is_the_thumbprint_of_rfc_7638() {
         assert_eq!(thumbprint(&fixture["keys"][0]), fixture["keys"][0]["kid"]);
     }
 }
+
+/// `cms` compiles the same file, so both speak of the same messages.
+#[test]
+fn the_copy_of_the_proto_is_the_one_of_platform() {
+    const FILE: &str = "proto/mrt3d/auth/v1/auth.proto";
+    let Some(original) = contract(FILE) else {
+        return;
+    };
+    let copy = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join(FILE);
+    let copy = fs::read_to_string(copy).unwrap();
+    assert!(copy == original, "run `pnpm sync:upstream` in e2e");
+}

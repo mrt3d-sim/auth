@@ -10,6 +10,7 @@ use std::{
 };
 
 use auth::{
+    App,
     accounts::{self, NewAccount},
     config::Config,
     keys::{Keys, SigningKey, generate},
@@ -45,10 +46,14 @@ pub fn router(pool: &PgPool) -> Router {
 }
 
 pub fn router_with(pool: &PgPool, variables: &[(&str, &str)]) -> Router {
+    auth::router(app(pool, variables))
+}
+
+pub fn app(pool: &PgPool, variables: &[(&str, &str)]) -> App {
     let config = config(variables);
     let key = SigningKey::parse(&generate().unwrap()).unwrap();
     let keys = Keys::new(key, None, &config.public_origin).unwrap();
-    auth::router(pool.clone(), config, keys)
+    App::new(pool.clone(), config, keys)
 }
 
 /// A fresh database on the server of `AUTH_TEST_POSTGRES_DSN`, so a test never touches existing data.
@@ -321,6 +326,7 @@ pub fn program(dsn: &str) -> Command {
     command
         .env("AUTH_POSTGRES_DSN", dsn)
         .env("AUTH_ADDR", "127.0.0.1:0")
+        .env("AUTH_GRPC_ADDR", "127.0.0.1:0")
         .env_remove("AUTH_SIGNING_KEY")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

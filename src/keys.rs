@@ -1,5 +1,12 @@
 //! The signing key, the public key set, and access tokens (JWT, ES256, type `at+jwt`).
 
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
+
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -30,7 +37,7 @@ pub struct Claims {
     pub iss: String,
     pub aud: String,
     pub sub: Uuid,
-    /// The session. A token made on the command line names one that does not exist.
+    /// The session.
     pub sid: Uuid,
     /// `auth.users.security_version` when the token was made.
     pub ver: i32,
@@ -53,6 +60,39 @@ pub fn generate() -> Result<String, String> {
     let key = SecretKey::try_generate().map_err(|e| e.to_string())?;
     let der = key.to_pkcs8_der().map_err(|e| e.to_string())?;
     Ok(STANDARD.encode(der.as_bytes()))
+}
+
+/// The key in `file`, or a new one that is put there for the next start and for `auth token mint`.
+pub fn kept(file: &Path) -> Result<String, String> {
+    if let Some(key) = read_kept(file) {
+        return Ok(key);
+    }
+    let key = generate()?;
+    // Written beside and moved, so that the file never holds half a key.
+    let new = file.with_extension("new");
+    let _ = fs::remove_file(&new);
+    let mut options = OpenOptions::new();
+    let written = options
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)
+        .and_then(|mut target| target.write_all(key.as_bytes()))
+        .and_then(|()| fs::rename(&new, file));
+    match written {
+        Ok(()) => tracing::info!("AUTH_SIGNING_KEY is not set; made a key and kept it in a file"),
+        Err(error) => tracing::warn!(
+            %error,
+            "AUTH_SIGNING_KEY is not set; made a key that lasts until the service stops"
+        ),
+    }
+    Ok(key)
+}
+
+/// `None`: there is no usable key yet.
+pub fn read_kept(file: &Path) -> Option<String> {
+    let key = fs::read_to_string(file).ok()?;
+    SigningKey::parse(&key).is_some().then_some(key)
 }
 
 impl SigningKey {
@@ -198,6 +238,23 @@ mod tests {
         for text in ["", "x", "AAAA", &stored[1..]] {
             assert!(SigningKey::parse(text).is_none());
         }
+    }
+
+    #[test]
+    fn a_kept_key_stays_the_same_and_belongs_to_one_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::env::temp_dir().join(format!("auth-key-{}", Uuid::new_v4()));
+        assert_eq!(read_kept(&file), None);
+        let key = kept(&file).unwrap();
+        assert_eq!(read_kept(&file), Some(key.clone()));
+        assert_eq!(kept(&file).unwrap(), key);
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Damaged, or nowhere to write: a new key, and the service still starts.
+        fs::write(&file, "x").unwrap();
+        assert_ne!(kept(&file).unwrap(), key);
+        fs::remove_file(&file).unwrap();
+        assert!(kept(Path::new("/nowhere/key")).is_ok());
     }
 
     /// The example of RFC 7638 is RSA; the fixture of the contract has an EC key with its `kid`.

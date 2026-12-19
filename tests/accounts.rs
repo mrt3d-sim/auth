@@ -7,7 +7,7 @@ use std::{
     process::{Output, Stdio},
 };
 
-use auth::{accounts, keys};
+use auth::{App, keys};
 use common::{Browser, RIGHT, TestDb, add, program, router, run, texts};
 use sqlx::PgPool;
 
@@ -365,7 +365,7 @@ async fn the_accounts_of_cms_are_copied_once() {
 }
 
 #[tokio::test]
-async fn a_token_from_the_command_line_is_good_for_others_but_is_no_session() {
+async fn a_token_from_the_command_line_opens_a_short_session() {
     let Some((db, pool)) = TestDb::with_accounts("cli_mint").await else {
         return;
     };
@@ -381,20 +381,25 @@ async fn a_token_from_the_command_line_is_good_for_others_but_is_no_session() {
     let claims = keys.verifier.verify(token.trim()).unwrap();
     assert_eq!(claims.login, "otto");
     assert_eq!(claims.perms, ["sim.control"]);
-    assert_eq!(claims.exp - claims.iat, 600);
-    let app = auth::router(pool.clone(), common::config(&[]), keys);
+    assert!((598..=600).contains(&(claims.exp - claims.iat)));
+    let app = auth::router(App::new(pool.clone(), common::config(&[]), keys));
     let mut browser = Browser::new(&app);
     let cookie = (token.trim().to_owned(), "/".to_owned());
     browser.cookies.insert("mrt3d_access".into(), cookie);
-    assert_eq!(browser.state().await, "signed_out");
-    let rows = "SELECT u.login FROM auth.audit_log a JOIN auth.users u ON u.id::text = a.target_id
+    assert_eq!(browser.state().await, "signed_in");
+    let rows = "SELECT u.login || ' ' || s.method || ' ' || (u.last_sign_in_at IS NULL)
+        FROM auth.audit_log a JOIN auth.users u ON u.id::text = a.target_id JOIN auth.sessions s ON s.user_id = u.id
         WHERE action = 'token.minted'";
-    assert_eq!(texts(&pool, rows).await, ["otto"]);
+    assert_eq!(texts(&pool, rows).await, ["otto command_line true"]);
+    run(&pool, "UPDATE auth.sessions SET expires_at = now()")
+        .await
+        .unwrap();
+    assert_eq!(browser.state().await, "signed_out");
 
     // With a key of its own, the token would be refused everywhere.
     let (ok, out, log) = mint("otto", None);
     assert!(
-        !ok && out.is_empty() && log.contains("AUTH_SIGNING_KEY is not set"),
+        !ok && out.is_empty() && log.contains("no signing key that the running service has"),
         "{log}"
     );
     run(
@@ -410,6 +415,5 @@ async fn a_token_from_the_command_line_is_good_for_others_but_is_no_session() {
             "{log}"
         );
     }
-    assert!(accounts::for_token(&pool, "olga").await.is_ok());
     db.drop().await;
 }

@@ -13,8 +13,21 @@ use axum::{
 use serde_json::{Value, json};
 use sqlx::{PgPool, migrate::MigrateError};
 use tokio::time::timeout;
+use tonic::{Status, service::Routes};
 
-use crate::{assets, config::Config, keys::Keys, limit::Limiter, log, pages, session_api};
+use crate::{
+    assets,
+    config::Config,
+    keys::Keys,
+    limit::Limiter,
+    log, pages,
+    proto::{
+        access_service_server::AccessServiceServer, audit_service_server::AuditServiceServer,
+        invitation_service_server::InvitationServiceServer, role_service_server::RoleServiceServer,
+        user_service_server::UserServiceServer,
+    },
+    session_api,
+};
 
 /// A request never waits longer for the database.
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
@@ -35,13 +48,47 @@ pub struct App {
     pub limiter: Arc<Limiter>,
 }
 
-pub fn router(pool: PgPool, config: Config, keys: Keys) -> Router {
-    let app = App {
-        pool,
-        config: Arc::new(config),
-        keys: Arc::new(keys),
-        limiter: Arc::new(Limiter::new()),
-    };
+impl App {
+    pub fn new(pool: PgPool, config: Config, keys: Keys) -> Self {
+        Self {
+            pool,
+            config: Arc::new(config),
+            keys: Arc::new(keys),
+            limiter: Arc::new(Limiter::new()),
+        }
+    }
+}
+
+/// The gRPC interface. The same kind of router as for HTTP, so it gets the request id in the same way.
+pub fn grpc(app: App) -> Router {
+    // No message of the contract comes near this.
+    const LARGEST: usize = 64 * 1024;
+    macro_rules! service {
+        ($server:ident) => {
+            $server::new(app.clone()).max_decoding_message_size(LARGEST)
+        };
+    }
+    Routes::new(service!(AccessServiceServer))
+        .add_service(service!(UserServiceServer))
+        .add_service(service!(RoleServiceServer))
+        .add_service(service!(InvitationServiceServer))
+        .add_service(service!(AuditServiceServer))
+        .into_axum_router()
+        .layer(middleware::from_fn(grpc_in_time))
+        .layer(middleware::from_fn(log::request_id))
+}
+
+/// Middleware: no call waits longer for the database than a page does.
+async fn grpc_in_time(request: Request, next: Next) -> Response {
+    timeout(ANSWER_TIMEOUT, next.run(request))
+        .await
+        .unwrap_or_else(|_| {
+            tracing::error!(error = "no answer in time", "a gRPC call was given up");
+            Status::unavailable("the database does not answer").into_http()
+        })
+}
+
+pub fn router(app: App) -> Router {
     // The only routes that a script of another app may call.
     let for_scripts = Router::new()
         .route("/v1/session", get(session_api::session))

@@ -9,9 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use auth::proto::{CheckPermissionRequest, access_service_client::AccessServiceClient};
 use common::{Browser, Log, RIGHT, TestDb, program, router, texts, unreachable_pool};
 use serde_json::{Value, json};
 use sqlx::{ConnectOptions, PgPool};
+use tonic::{Code, transport::Channel};
 
 #[tokio::test]
 async fn readyz_follows_the_database() {
@@ -162,6 +164,20 @@ async fn process_migrates_serves_and_stops_on_sigterm() {
             break entry["addr"].as_str().unwrap().to_owned();
         }
     };
+    // `cms` connects to the second port.
+    let grpc = log.iter().find(|line| line.contains("gRPC")).unwrap();
+    let grpc: Value = serde_json::from_str(grpc).unwrap();
+    let channel = Channel::from_shared(format!("http://{}", grpc["addr"].as_str().unwrap()));
+    let channel = channel.unwrap().connect().await.unwrap();
+    let mut client = AccessServiceClient::new(channel);
+    let refused = client.check_permission(CheckPermissionRequest::default());
+    let refused = refused.await.unwrap_err();
+    assert_eq!(refused.code(), Code::Unauthenticated);
+    assert_eq!(
+        refused.metadata().get("x-reason").unwrap(),
+        "unauthenticated"
+    );
+
     let warnings: Vec<_> = log.iter().filter(|line| line.contains("WARN")).collect();
     assert_eq!(warnings.len(), 1, "{log:?}");
     assert!(warnings[0].contains("AUTH_SIGNING_KEY is not set"));

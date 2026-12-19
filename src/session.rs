@@ -2,7 +2,7 @@
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -34,42 +34,46 @@ pub async fn start(
     hash: &str,
     user_agent: Option<&str>,
 ) -> Result<Option<Session>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let session = open(&mut tx, user_id, Some(hash), "credentials", user_agent).await?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+/// Opens a session for an active account. With `hash`, only while that is still its stored hash.
+pub async fn open(
+    db: &mut PgConnection,
+    user_id: Uuid,
+    hash: Option<&str>,
+    method: &str,
+    user_agent: Option<&str>,
+) -> Result<Option<Session>, sqlx::Error> {
     // After its last day a session has no use any more, not even to notice a copied token.
     sqlx::query(
         "DELETE FROM auth.sessions WHERE id IN
          (SELECT id FROM auth.sessions WHERE expires_at < now() FOR UPDATE SKIP LOCKED)",
     )
-    .execute(pool)
+    .execute(&mut *db)
     .await?;
-    let mut tx = pool.begin().await?;
     // Waits for a change of the account that is under way, so no session of the old credentials survives it.
     let person: Option<Person> = sqlx::query_as(concat!(
         "UPDATE auth.users u SET last_sign_in_at = now()
-          WHERE u.id = $1 AND u.credential_hash = $2 AND u.status = 'active' RETURNING ",
+          WHERE u.id = $1 AND u.status = 'active' AND ($2 IS NULL OR u.credential_hash = $2) RETURNING ",
         person!()
     ))
     .bind(user_id)
     .bind(hash)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *db)
     .await?;
     let Some(person) = person else {
         return Ok(None);
     };
-    let user_agent: Option<String> = user_agent.map(|text| text.chars().take(200).collect());
-    let (id, expires_at): (Uuid, OffsetDateTime) = sqlx::query_as(
-        "INSERT INTO auth.sessions (user_id, method, expires_at, user_agent)
-         VALUES ($1, 'credentials', now() + interval '7 days', $2) RETURNING id, expires_at",
-    )
-    .bind(user_id)
-    .bind(user_agent)
-    .fetch_one(&mut *tx)
-    .await?;
-    let refresh = issue(&mut tx, id).await?;
+    let (id, expires_at) = insert(db, user_id, method, "7 days", user_agent).await?;
+    let refresh = issue(db, id).await?;
     let target = id.to_string();
     let target = Some(("session", target.as_str()));
-    let detail = json!({ "method": "credentials" });
-    audit::record(&mut tx, Some(user_id), "session.signed_in", target, detail).await?;
-    tx.commit().await?;
+    let detail = json!({ "method": method });
+    audit::record(db, Some(user_id), "session.signed_in", target, detail).await?;
     Ok(Some(Session {
         id,
         expires_at,
@@ -78,12 +82,40 @@ pub async fn start(
     }))
 }
 
-async fn issue(db: &mut PgConnection, session: Uuid) -> Result<String, sqlx::Error> {
+/// The bare row: its id and when it ends at the latest.
+pub async fn insert(
+    db: &mut PgConnection,
+    user_id: Uuid,
+    method: &str,
+    life: &str,
+    user_agent: Option<&str>,
+) -> Result<(Uuid, OffsetDateTime), sqlx::Error> {
+    let user_agent: Option<String> = user_agent.map(|text| text.chars().take(200).collect());
+    sqlx::query_as(
+        "INSERT INTO auth.sessions (user_id, method, expires_at, user_agent)
+         VALUES ($1, $2, now() + $3::text::interval, $4) RETURNING id, expires_at",
+    )
+    .bind(user_id)
+    .bind(method)
+    .bind(life)
+    .bind(user_agent)
+    .fetch_one(db)
+    .await
+}
+
+/// 32 random bytes as text, and the hash of that text, which is all that the database ever gets.
+pub fn new_code() -> Result<(String, Vec<u8>), sqlx::Error> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|error| sqlx::Error::Io(error.into()))?;
-    let token = hex(&bytes);
+    let code = hex(&bytes);
+    let hash = sha256(&code);
+    Ok((code, hash))
+}
+
+async fn issue(db: &mut PgConnection, session: Uuid) -> Result<String, sqlx::Error> {
+    let (token, hash) = new_code()?;
     sqlx::query("INSERT INTO auth.refresh_tokens (token_hash, session_id) VALUES ($1, $2)")
-        .bind(sha256(&token))
+        .bind(hash)
         .bind(session)
         .execute(db)
         .await?;
@@ -179,7 +211,10 @@ pub async fn refresh(
 }
 
 /// The person of a session that has not ended.
-pub async fn person_of(pool: &PgPool, session: Uuid) -> Result<Option<Person>, sqlx::Error> {
+pub async fn person_of(
+    db: impl PgExecutor<'_>,
+    session: Uuid,
+) -> Result<Option<Person>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT ",
         person!(),
@@ -188,8 +223,66 @@ pub async fn person_of(pool: &PgPool, session: Uuid) -> Result<Option<Person>, s
         alive!()
     ))
     .bind(session)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await
+}
+
+/// A line in the list of a person's sessions.
+#[derive(sqlx::FromRow)]
+pub struct Listed {
+    pub id: Uuid,
+    pub method: String,
+    pub created_at: OffsetDateTime,
+    pub last_used_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    pub user_agent: Option<String>,
+}
+
+/// The sessions of an account that have not ended, last used first.
+pub async fn list(db: impl PgExecutor<'_>, user_id: Uuid) -> Result<Vec<Listed>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT s.id, s.method, s.created_at, s.last_used_at, s.expires_at, s.user_agent
+           FROM auth.sessions s WHERE s.user_id = $1 AND ",
+        alive!(),
+        " ORDER BY s.last_used_at DESC, s.id"
+    ))
+    .bind(user_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Which sessions of an account end.
+#[derive(Clone, Copy)]
+pub enum Which {
+    All,
+    One(Uuid),
+    AllBut(Uuid),
+}
+
+/// Returns how many ended. `reason` is one of those the table knows.
+pub async fn revoke(
+    db: &mut PgConnection,
+    user_id: Uuid,
+    which: Which,
+    reason: &str,
+) -> Result<u64, sqlx::Error> {
+    let (one, but) = match which {
+        Which::All => (None, None),
+        Which::One(id) => (Some(id), None),
+        Which::AllBut(id) => (None, Some(id)),
+    };
+    let done = sqlx::query(concat!(
+        "UPDATE auth.sessions s SET revoked_at = now(), revoke_reason = $2
+          WHERE s.user_id = $1 AND ($3 IS NULL OR s.id = $3) AND ($4 IS NULL OR s.id <> $4) AND ",
+        alive!()
+    ))
+    .bind(user_id)
+    .bind(reason)
+    .bind(one)
+    .bind(but)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 /// Ends the session of either token. Nothing happens when it has ended already.

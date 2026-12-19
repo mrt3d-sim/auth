@@ -1,0 +1,605 @@
+// Concept/demo — not an official MRT Jakarta product; data simulated.
+//
+// The service-to-service interface of `auth` (ADR 0014). The server is `auth` (Rust, tonic); the client is
+// `cms` (Rust, tonic), whose admin pages read and write accounts, roles, invitations and the audit log
+// through it.
+//
+// Who is acting
+//   Every call carries the access token of the person who is acting, in the metadata key
+//   `authorization` as `Bearer <token>`. The server checks the token (signature, issuer, audience, expiry,
+//   session not ended), then reads the account, its roles and its permissions from the database. It never
+//   authorizes from the claims inside the token.
+//
+// Sign-in credentials never pass here
+//   A person chooses them on the pages of `auth` itself. A caller gets a single-use link to hand over
+//   (CreateUser, CreateSetupLink, CreateInvitation) and never sees or sends the credentials.
+//
+// Permissions
+//   A permission is `<module>.<action>`, for example `users.create` or `releases.publish`. Each call
+//   below names the one it needs. Two rules hold on top of that, for every call that changes something:
+//     - Nobody gives what they do not hold: a role put on an account, offered in an invitation, or a
+//       permission added to a role must be covered by the acting person's own permissions
+//       (`permission_not_held`).
+//     - Nobody manages an account that holds a permission they lack: no set-up link, no disabling,
+//       no deleting, no change of roles, no ending of sessions (`target_holds_more`).
+//
+// Request id
+//   The metadata key `x-request-id` carries the X-Request-ID of the browser call (ADR 0012).
+//
+// Errors
+//   A status code, plus a machine reason in the trailer `x-reason`, in snake_case:
+//     UNAUTHENTICATED      unauthenticated, session_ended
+//     PERMISSION_DENIED    permission_denied, permission_not_held, target_holds_more
+//     NOT_FOUND            not_found
+//     ALREADY_EXISTS       login_taken, email_taken, code_taken
+//     FAILED_PRECONDITION  last_owner, self_forbidden, role_locked, role_in_use, not_active
+//     INVALID_ARGUMENT     invalid_login, invalid_email, invalid_display_name, invalid_code, invalid_name,
+//                          invalid_page, invalid_query, unknown_role, unknown_permission, no_role
+//   The message text is English and for logs; a user interface shows its own text for the reason.
+
+syntax = "proto3";
+
+package mrt3d.auth.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// ---------------------------------------------------------------------------------------------------
+// Shared
+// ---------------------------------------------------------------------------------------------------
+
+// Which page of a list. Every list in this file is paged the same way.
+message PageRequest {
+  // Counted from 1; 0 means 1.
+  int32 page = 1;
+  // Rows on a page; 0 means 25; more than 100 is refused.
+  int32 page_size = 2;
+}
+
+message PageInfo {
+  int32 page = 1;
+  int32 page_size = 2;
+  // Rows that match the filter, over all pages.
+  int32 total = 3;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Access: the calls another service makes on behalf of a signed-in person.
+// ---------------------------------------------------------------------------------------------------
+
+service AccessService {
+  // Whether the acting person holds a permission at this moment. For the few actions that must not
+  // run on a token that is up to ten minutes old: publish and restore in cms.
+  rpc CheckPermission(CheckPermissionRequest) returns (CheckPermissionResponse);
+}
+
+message CheckPermissionRequest {
+  // A permission code, for example `releases.publish`.
+  string permission = 1;
+}
+
+message CheckPermissionResponse {
+  bool allowed = 1;
+  // The security version of the account now. A caller that keeps a floor per account raises it to this.
+  int32 security_version = 2;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Users
+// ---------------------------------------------------------------------------------------------------
+
+service UserService {
+  // Needs `users.view`.
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+
+  // Needs `users.view`. A person may read their own account without it.
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+
+  // Needs `users.create`, and `users.assign_roles` for the roles. Makes an account that cannot sign in
+  // until its person opened the set-up link of the response. No call makes an account without an acting
+  // person: the service has no sign-up.
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+
+  // Needs `users.update`. Display name and e-mail. A person may change their own display name without it.
+  rpc UpdateUser(UpdateUserRequest) returns (UpdateUserResponse);
+
+  // Needs `users.assign_roles`. Replaces the roles of an account. Refused with `last_owner` when it
+  // would leave no active owner.
+  rpc SetUserRoles(SetUserRolesRequest) returns (SetUserRolesResponse);
+
+  // Needs `users.update`. Makes a single-use link with which the person chooses new sign-in credentials.
+  // Using it ends their sessions. An earlier link that was not used stops working. Refused with
+  // `not_active` for an account that is disabled or deleted.
+  rpc CreateSetupLink(CreateSetupLinkRequest) returns (CreateSetupLinkResponse);
+
+  // Needs `users.update`. Ends every session of the account and refuses new sign-ins. Refused with
+  // `self_forbidden` for one's own account and with `last_owner` for the last active owner.
+  rpc DisableUser(DisableUserRequest) returns (DisableUserResponse);
+
+  // Needs `users.update`.
+  rpc EnableUser(EnableUserRequest) returns (EnableUserResponse);
+
+  // Needs `users.delete`. Empties the account: e-mail, credentials, Google link and roles go; id and
+  // login stay, so that the login is never given to someone else. Cannot be undone. Same refusals
+  // as DisableUser.
+  rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
+
+  // Needs `users.view`. The sessions of an account that have not ended. A person may read their own.
+  rpc ListUserSessions(ListUserSessionsRequest) returns (ListUserSessionsResponse);
+
+  // Needs `users.update`. Ends one session or all of them. A person may end their own.
+  rpc RevokeUserSessions(RevokeUserSessionsRequest) returns (RevokeUserSessionsResponse);
+}
+
+enum UserStatus {
+  USER_STATUS_UNSPECIFIED = 0;
+  USER_STATUS_ACTIVE = 1;
+  USER_STATUS_DISABLED = 2;
+  USER_STATUS_DELETED = 3;
+}
+
+message User {
+  // UUID.
+  string id = 1;
+  // Lower case letters, digits, dot, underscore and hyphen; 1 to 64 characters. Never changes.
+  string login = 2;
+  string display_name = 3;
+  // Empty when the account has none.
+  string email = 4;
+  UserStatus status = 5;
+  // Sorted.
+  repeated string role_codes = 6;
+  // Everything the roles allow together, sorted.
+  repeated string permission_codes = 7;
+  int32 security_version = 8;
+  // False until the person chose credentials of their own.
+  bool credentials_set = 9;
+  bool google_linked = 10;
+  google.protobuf.Timestamp created_at = 11;
+  // Not set when the person never signed in.
+  google.protobuf.Timestamp last_sign_in_at = 12;
+}
+
+enum UserSort {
+  // The server's order: login, ascending.
+  USER_SORT_UNSPECIFIED = 0;
+  USER_SORT_LOGIN = 1;
+  USER_SORT_DISPLAY_NAME = 2;
+  USER_SORT_STATUS = 3;
+  USER_SORT_CREATED_AT = 4;
+  USER_SORT_LAST_SIGN_IN_AT = 5;
+}
+
+message ListUsersRequest {
+  PageRequest page = 1;
+  UserSort sort = 2;
+  bool descending = 3;
+  // Part of a login, a display name or an e-mail, in any case; at most 64 characters.
+  string query = 4;
+  // UNSPECIFIED: active and disabled accounts. Deleted ones only when asked for.
+  UserStatus status = 5;
+  // Empty: any role.
+  string role_code = 6;
+}
+
+message ListUsersResponse {
+  repeated User users = 1;
+  PageInfo page = 2;
+}
+
+message GetUserRequest {
+  string user_id = 1;
+}
+
+message GetUserResponse {
+  User user = 1;
+}
+
+message CreateUserRequest {
+  string login = 1;
+  string display_name = 2;
+  // Optional.
+  string email = 3;
+  // At least one.
+  repeated string role_codes = 4;
+}
+
+message CreateUserResponse {
+  User user = 1;
+  SetupLink setup_link = 2;
+}
+
+// A single-use link to the page of `auth` where a person chooses sign-in credentials. Only the response that
+// made it has it: the service keeps a hash of the code and cannot show the link a second time.
+message SetupLink {
+  string url = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  // True when the service handed a message to its mail server. False: show `url` to copy.
+  bool email_sent = 3;
+}
+
+message UpdateUserRequest {
+  string user_id = 1;
+  string display_name = 2;
+  // Empty takes the e-mail away.
+  string email = 3;
+}
+
+message UpdateUserResponse {
+  User user = 1;
+}
+
+message SetUserRolesRequest {
+  string user_id = 1;
+  // The whole new set; at least one.
+  repeated string role_codes = 2;
+}
+
+message SetUserRolesResponse {
+  User user = 1;
+}
+
+message CreateSetupLinkRequest {
+  string user_id = 1;
+}
+
+message CreateSetupLinkResponse {
+  SetupLink setup_link = 1;
+}
+
+message DisableUserRequest {
+  string user_id = 1;
+}
+
+message DisableUserResponse {
+  User user = 1;
+}
+
+message EnableUserRequest {
+  string user_id = 1;
+}
+
+message EnableUserResponse {
+  User user = 1;
+}
+
+message DeleteUserRequest {
+  string user_id = 1;
+}
+
+message DeleteUserResponse {
+  User user = 1;
+}
+
+enum SignInMethod {
+  SIGN_IN_METHOD_UNSPECIFIED = 0;
+  SIGN_IN_METHOD_CREDENTIALS = 1;
+  SIGN_IN_METHOD_GOOGLE = 2;
+  // Opened by accepting an invitation or by using a set-up link.
+  SIGN_IN_METHOD_LINK = 3;
+  // Opened by `auth token mint` for a script; it lasts as long as that token.
+  SIGN_IN_METHOD_COMMAND_LINE = 4;
+}
+
+message Session {
+  // UUID.
+  string id = 1;
+  SignInMethod method = 2;
+  google.protobuf.Timestamp created_at = 3;
+  google.protobuf.Timestamp last_used_at = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  // The first 200 characters of the browser's User-Agent at sign-in.
+  string user_agent = 6;
+  // True for the session the acting person's token belongs to.
+  bool current = 7;
+}
+
+message ListUserSessionsRequest {
+  string user_id = 1;
+}
+
+message ListUserSessionsResponse {
+  repeated Session sessions = 1;
+}
+
+message RevokeUserSessionsRequest {
+  string user_id = 1;
+  // Empty: every session of the account.
+  string session_id = 2;
+}
+
+message RevokeUserSessionsResponse {
+  // How many sessions ended.
+  int32 revoked = 1;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Roles and the Role x Permission matrix
+// ---------------------------------------------------------------------------------------------------
+
+service RoleService {
+  // Needs `roles.view`. Every permission the service knows, in the order of the matrix. The matrix
+  // page is drawn from this list and from ListRoles: its modules, actions and cells are written
+  // down nowhere else.
+  rpc ListPermissions(ListPermissionsRequest) returns (ListPermissionsResponse);
+
+  // Needs `roles.view`, or `users.assign_roles`, or `invitations.invite` (to choose roles in a form).
+  rpc ListRoles(ListRolesRequest) returns (ListRolesResponse);
+
+  // Needs `roles.view`.
+  rpc GetRole(GetRoleRequest) returns (GetRoleResponse);
+
+  // Needs `roles.create`.
+  rpc CreateRole(CreateRoleRequest) returns (CreateRoleResponse);
+
+  // Needs `roles.update`. The name only; the code never changes. Refused with `role_locked` for `owner`.
+  rpc UpdateRole(UpdateRoleRequest) returns (UpdateRoleResponse);
+
+  // Needs `roles.delete`. Refused with `role_locked` for `owner` and with `role_in_use` while an
+  // account holds the role or an open invitation offers it.
+  rpc DeleteRole(DeleteRoleRequest) returns (DeleteRoleResponse);
+
+  // Needs `roles.update`. Adds and removes permissions of one or more roles in one transaction: all
+  // of it or none. This is the "save" of the matrix, after the person confirmed the differences.
+  // Everyone who holds a changed role gets a new security version. Refused with `role_locked` when
+  // a change names `owner`.
+  rpc UpdateRolePermissions(UpdateRolePermissionsRequest) returns (UpdateRolePermissionsResponse);
+}
+
+message Permission {
+  // `<module>.<action>`.
+  string code = 1;
+  // One group of rows in the matrix, for example `releases`.
+  string module = 2;
+  // One row inside the group, for example `publish`.
+  string action = 3;
+}
+
+message ListPermissionsRequest {}
+
+message ListPermissionsResponse {
+  // Modules in their order, actions in their order inside a module.
+  repeated Permission permissions = 1;
+}
+
+message Role {
+  // Lower case letters, digits and underscore; 2 to 32 characters. Never changes.
+  string code = 1;
+  // What people see for a role they made.
+  string name = 2;
+  // A locked role holds every permission, keeps them and cannot be removed.
+  bool locked = 3;
+  // Sorted.
+  repeated string permission_codes = 4;
+  // Active accounts that hold the role.
+  int32 member_count = 5;
+}
+
+enum RoleSort {
+  // The server's order: locked roles first, then by code.
+  ROLE_SORT_UNSPECIFIED = 0;
+  ROLE_SORT_CODE = 1;
+  ROLE_SORT_NAME = 2;
+  ROLE_SORT_MEMBER_COUNT = 3;
+}
+
+message ListRolesRequest {
+  PageRequest page = 1;
+  RoleSort sort = 2;
+  bool descending = 3;
+  // Part of a code or a name, in any case; at most 64 characters.
+  string query = 4;
+}
+
+message ListRolesResponse {
+  repeated Role roles = 1;
+  PageInfo page = 2;
+}
+
+message GetRoleRequest {
+  string role_code = 1;
+}
+
+message GetRoleResponse {
+  Role role = 1;
+}
+
+message CreateRoleRequest {
+  string code = 1;
+  string name = 2;
+  // May be empty.
+  repeated string permission_codes = 3;
+}
+
+message CreateRoleResponse {
+  Role role = 1;
+}
+
+message UpdateRoleRequest {
+  string role_code = 1;
+  string name = 2;
+}
+
+message UpdateRoleResponse {
+  Role role = 1;
+}
+
+message DeleteRoleRequest {
+  string role_code = 1;
+}
+
+message DeleteRoleResponse {}
+
+// What changes for one role. Adding a permission the role has, or removing one it lacks, changes nothing.
+message RolePermissionChange {
+  string role_code = 1;
+  repeated string add_permission_codes = 2;
+  repeated string remove_permission_codes = 3;
+}
+
+message UpdateRolePermissionsRequest {
+  // At least one.
+  repeated RolePermissionChange changes = 1;
+}
+
+message UpdateRolePermissionsResponse {
+  // The roles named in the request, as they are now.
+  repeated Role roles = 1;
+  // Accounts whose security version went up.
+  int32 users_affected = 2;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Invitations
+// ---------------------------------------------------------------------------------------------------
+
+service InvitationService {
+  // Needs `invitations.view`.
+  rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
+
+  // Needs `invitations.view`.
+  rpc GetInvitation(GetInvitationRequest) returns (GetInvitationResponse);
+
+  // Needs `invitations.invite`. Makes an invitation and, when the service has a mail server, sends
+  // it. An open invitation for the same address or login is revoked first.
+  rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse);
+
+  // Needs `invitations.revoke`.
+  rpc RevokeInvitation(RevokeInvitationRequest) returns (RevokeInvitationResponse);
+}
+
+enum InvitationStatus {
+  INVITATION_STATUS_UNSPECIFIED = 0;
+  INVITATION_STATUS_PENDING = 1;
+  INVITATION_STATUS_ACCEPTED = 2;
+  INVITATION_STATUS_EXPIRED = 3;
+  INVITATION_STATUS_REVOKED = 4;
+}
+
+message Invitation {
+  // UUID.
+  string id = 1;
+  string email = 2;
+  // The login the account will have.
+  string login = 3;
+  repeated string role_codes = 4;
+  InvitationStatus status = 5;
+  // Empty: made on the command line.
+  string invited_by_login = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  // Not set while nobody accepted.
+  google.protobuf.Timestamp accepted_at = 9;
+}
+
+enum InvitationSort {
+  // The server's order: newest first.
+  INVITATION_SORT_UNSPECIFIED = 0;
+  INVITATION_SORT_CREATED_AT = 1;
+  INVITATION_SORT_EXPIRES_AT = 2;
+  INVITATION_SORT_EMAIL = 3;
+  INVITATION_SORT_STATUS = 4;
+}
+
+message ListInvitationsRequest {
+  PageRequest page = 1;
+  InvitationSort sort = 2;
+  bool descending = 3;
+  // Part of an address or a login, in any case; at most 64 characters.
+  string query = 4;
+  // UNSPECIFIED: every status.
+  InvitationStatus status = 5;
+}
+
+message ListInvitationsResponse {
+  repeated Invitation invitations = 1;
+  PageInfo page = 2;
+}
+
+message GetInvitationRequest {
+  string invitation_id = 1;
+}
+
+message GetInvitationResponse {
+  Invitation invitation = 1;
+}
+
+message CreateInvitationRequest {
+  string email = 1;
+  string login = 2;
+  // At least one.
+  repeated string role_codes = 3;
+}
+
+message CreateInvitationResponse {
+  Invitation invitation = 1;
+  // The link for the invitee. Only this response has it: the service keeps a hash of the code and
+  // cannot show the link a second time.
+  string accept_url = 2;
+  // True when the service handed a message to its mail server. False: show `accept_url` to copy.
+  bool email_sent = 3;
+}
+
+message RevokeInvitationRequest {
+  string invitation_id = 1;
+}
+
+message RevokeInvitationResponse {
+  Invitation invitation = 1;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------------------------------
+
+service AuditService {
+  // Needs `audit.view`.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
+
+  // Needs `audit.view`.
+  rpc GetAuditEvent(GetAuditEventRequest) returns (GetAuditEventResponse);
+}
+
+message AuditEvent {
+  int64 id = 1;
+  google.protobuf.Timestamp at = 2;
+  // Empty: the command line, or a sign-in attempt that named no account.
+  string actor_login = 3;
+  // `<thing>.<what happened>`, for example `user.disabled`.
+  string action = 4;
+  // `user`, `role`, `invitation`, `session` or empty.
+  string target_type = 5;
+  string target_id = 6;
+  // What a person calls the target: a login, a role code. Empty when the target has no name.
+  string target_label = 7;
+  // The X-Request-ID of the call that wrote the row.
+  string request_id = 8;
+  // A JSON object with what changed.
+  string detail_json = 9;
+}
+
+message ListAuditEventsRequest {
+  PageRequest page = 1;
+  // False: newest first.
+  bool ascending = 2;
+  // The start of an action, for example `user.` or `session.signed_in`; empty: every action.
+  string action_prefix = 3;
+  // Empty: anyone.
+  string actor_login = 4;
+  // Not set: no lower bound.
+  google.protobuf.Timestamp since = 5;
+  // Not set: no upper bound.
+  google.protobuf.Timestamp until = 6;
+}
+
+message ListAuditEventsResponse {
+  repeated AuditEvent events = 1;
+  PageInfo page = 2;
+}
+
+message GetAuditEventRequest {
+  int64 id = 1;
+}
+
+message GetAuditEventResponse {
+  AuditEvent event = 1;
+}

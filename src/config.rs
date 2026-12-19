@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::{net::SocketAddr, path::PathBuf};
 
 use sqlx::postgres::PgConnectOptions;
 use url::Url;
@@ -10,6 +10,8 @@ use crate::{keys::SigningKey, return_to};
 pub struct Config {
     pub postgres: PgConnectOptions,
     pub addr: SocketAddr,
+    /// Where `cms` reaches the gRPC interface.
+    pub grpc_addr: SocketAddr,
     /// The origin of this service as a browser sees it, and the issuer in its tokens.
     pub public_origin: String,
     /// The apps: where a person may be sent back to, and whose pages may post here.
@@ -22,6 +24,8 @@ pub struct Config {
     /// `None`: the service makes one at start.
     pub signing_key: Option<SigningKey>,
     pub previous_key: Option<SigningKey>,
+    /// Where a key that the service made survives a restart. The image sets it.
+    pub key_file: Option<PathBuf>,
 }
 
 impl Config {
@@ -68,13 +72,15 @@ impl Config {
             None => Some(None),
             Some(text) => SigningKey::parse(&text).map(Some),
         };
+        let address = |name, default| or(name, default).parse().ok();
         Ok(Self {
             postgres: dsn
                 .parse()
                 .map_err(|_| "AUTH_POSTGRES_DSN is not a valid PostgreSQL URL")?,
-            addr: or("AUTH_ADDR", "0.0.0.0:8083")
-                .parse()
-                .map_err(|_| "AUTH_ADDR must be an IP address and a port, like 0.0.0.0:8083")?,
+            addr: address("AUTH_ADDR", "0.0.0.0:8083")
+                .ok_or("AUTH_ADDR must be an IP address and a port, like 0.0.0.0:8083")?,
+            grpc_addr: address("AUTH_GRPC_ADDR", "0.0.0.0:9083")
+                .ok_or("AUTH_GRPC_ADDR must be an IP address and a port, like 0.0.0.0:9083")?,
             admin_url,
             home_url,
             cookie_domain,
@@ -83,9 +89,15 @@ impl Config {
             previous_key: key("AUTH_SIGNING_KEY_PREVIOUS").ok_or(
                 "AUTH_SIGNING_KEY_PREVIOUS must be a value that `auth key generate` printed",
             )?,
+            key_file: value("AUTH_KEY_FILE").map(PathBuf::from),
             public_origin,
             allowed_origins,
         })
+    }
+
+    /// A page of this service, as a link for somebody elsewhere.
+    pub fn page(&self, path: &str) -> String {
+        format!("{}{path}", self.public_origin)
     }
 
     pub fn https(&self) -> bool {
@@ -133,6 +145,7 @@ mod tests {
     fn unset_and_empty_values_have_defaults() {
         let names = [
             "AUTH_ADDR",
+            "AUTH_GRPC_ADDR",
             "AUTH_PUBLIC_ORIGIN",
             "AUTH_ALLOWED_ORIGINS",
             "AUTH_ADMIN_URL",
@@ -140,12 +153,15 @@ mod tests {
             "AUTH_COOKIE_DOMAIN",
             "AUTH_SIGNING_KEY",
             "AUTH_SIGNING_KEY_PREVIOUS",
+            "AUTH_KEY_FILE",
         ];
         for variables in [vec![], names.map(|name| (name, "")).to_vec()] {
             let config = config(&variables).ok().unwrap();
             assert_eq!(config.postgres.get_host(), "db.example");
             assert_eq!(config.addr.to_string(), "0.0.0.0:8083");
+            assert_eq!(config.grpc_addr.to_string(), "0.0.0.0:9083");
             assert_eq!(config.public_origin, "http://localhost:8083");
+            assert_eq!(config.key_file, None);
             assert_eq!(
                 config.allowed_origins,
                 [
@@ -205,6 +221,7 @@ mod tests {
         const { assert!(!Is::<Keys>::DEBUG) };
         const { assert!(!Is::<crate::session::Session>::DEBUG) };
         const { assert!(!Is::<crate::pages::Credentials>::DEBUG) };
+        const { assert!(!Is::<crate::accounts::links::Link>::DEBUG) };
     }
 
     #[test]
@@ -224,6 +241,7 @@ mod tests {
                 "AUTH_ADDR",
                 &["8083", ":8083", "localhost:8083", "0.0.0.0:99999"],
             ),
+            ("AUTH_GRPC_ADDR", &["9083", "localhost:9083"]),
             (
                 "AUTH_PUBLIC_ORIGIN",
                 &["*", "http://localhost:8083/", "localhost:8083"],

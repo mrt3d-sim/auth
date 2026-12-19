@@ -2,26 +2,30 @@ use std::{
     env,
     error::Error,
     io::{self, IsTerminal, Read},
+    net::SocketAddr,
+    path::Path,
     process::ExitCode,
     time::Duration,
 };
 
 use auth::{
+    App,
     accounts::{self, NewAccount},
     config::Config,
     keys::{self, Keys, SigningKey},
     log::JsonLines,
 };
 use console::Term;
-use sqlx::{PgPool, postgres::PgPoolOptions};
-use time::OffsetDateTime;
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use tokio::{
     net::TcpListener,
     signal::unix::{SignalKind, signal},
-    sync::oneshot,
+    sync::watch,
     time::sleep,
 };
-use uuid::Uuid;
 
 const USAGE: &str = "usage:
   auth                                  serve
@@ -77,7 +81,7 @@ async fn command(arguments: &[&str], config: Result<Config, &'static str>) -> Ou
         ["user", "set-credentials", "--login", login] => {
             let config = config?;
             let password = read_password()?;
-            let pool = open_database(&config).await?;
+            let pool = open_database(&config.postgres).await?;
             accounts::set_credentials(&pool, login, password).await?;
             println!(
                 "The password of {login} is replaced, and all sessions of this account ended."
@@ -85,7 +89,7 @@ async fn command(arguments: &[&str], config: Result<Config, &'static str>) -> Ou
             Ok(())
         }
         ["user", "import-cms"] => {
-            let done = accounts::import_cms(&open_database(&config?).await?).await?;
+            let done = accounts::import_cms(&open_database(&config?.postgres).await?).await?;
             let list = |logins: &[String]| match logins {
                 [] => "none".into(),
                 logins => logins.join(", "),
@@ -121,7 +125,7 @@ async fn create_user(config: Config, options: &[&str]) -> Outcome {
         roles: &roles,
     };
     let password = read_password()?;
-    let pool = open_database(&config).await?;
+    let pool = open_database(&config.postgres).await?;
     let login = accounts::create(&pool, new, password).await?;
     println!(
         "Account {login} is ready, with the role {}.",
@@ -132,37 +136,32 @@ async fn create_user(config: Config, options: &[&str]) -> Outcome {
 
 /// Prints nothing but the token, because scripts read it.
 async fn mint(config: Config, login: &str) -> Outcome {
-    if config.signing_key.is_none() {
-        return Err(
-            "AUTH_SIGNING_KEY is not set, so the running service made a key that this command \
-             does not know; set one that `auth key generate` printed and start the service again"
-                .into(),
-        );
-    }
-    let pool = open_database(&config).await?;
-    let keys = signing_keys(config.signing_key, None, &config.public_origin)?;
-    let person = accounts::for_token(&pool, login).await?;
-    let ends = OffsetDateTime::now_utc() + Duration::from_secs(600);
-    // No session has this id, so `auth` itself does not accept the token.
-    println!("{}", keys.sign(&person, Uuid::new_v4(), ends)?);
+    let kept = || {
+        let key = keys::read_kept(config.key_file.as_deref()?)?;
+        SigningKey::parse(&key)
+    };
+    let key = config.signing_key.or_else(kept).ok_or(
+        "there is no signing key that the running service has too; set AUTH_SIGNING_KEY to one \
+         that `auth key generate` printed and start the service again",
+    )?;
+    let keys = Keys::new(key, None, &config.public_origin)?;
+    let pool = open_database(&config.postgres).await?;
+    let (person, session, ends) = accounts::for_token(&pool, login).await?;
+    println!("{}", keys.sign(&person, session, ends)?);
     Ok(())
 }
 
-fn signing_keys(
-    key: Option<SigningKey>,
-    previous: Option<&SigningKey>,
-    issuer: &str,
-) -> Result<Keys, Box<dyn Error>> {
-    let key = match key {
-        Some(key) => key,
+fn made_key(file: Option<&Path>) -> Result<SigningKey, Box<dyn Error>> {
+    let key = match file {
+        Some(file) => keys::kept(file)?,
         None => {
             tracing::warn!(
                 "AUTH_SIGNING_KEY is not set; made a key that lasts until the service stops"
             );
-            SigningKey::parse(&keys::generate()?).ok_or("cannot read the new signing key")?
+            keys::generate()?
         }
     };
-    Ok(Keys::new(key, previous, issuer)?)
+    Ok(SigningKey::parse(&key).ok_or("cannot read the new signing key")?)
 }
 
 async fn serve(config: Result<Config, &'static str>) -> Outcome {
@@ -170,32 +169,47 @@ async fn serve(config: Result<Config, &'static str>) -> Outcome {
     let mut stop = Box::pin(stop_signal());
 
     let pool = tokio::select! {
-        pool = open_database(&config) => pool?,
+        pool = open_database(&config.postgres) => pool?,
         () = &mut stop => return Ok(()),
     };
-    let (key, previous) = (config.signing_key.take(), config.previous_key.take());
-    let keys = signing_keys(key, previous.as_ref(), &config.public_origin)?;
-    let addr = config.addr;
-    let listener = TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("cannot listen on {addr}: {e}"))?;
+    let key = match config.signing_key.take() {
+        Some(key) => key,
+        None => made_key(config.key_file.as_deref())?,
+    };
+    let previous = config.previous_key.take();
+    let keys = Keys::new(key, previous.as_ref(), &config.public_origin)?;
+    let listener = listen(config.addr).await?;
+    let grpc_listener = listen(config.grpc_addr).await?;
+    tracing::info!(addr = %grpc_listener.local_addr()?, "listening for gRPC");
     tracing::info!(addr = %listener.local_addr()?, "listening");
 
-    let (stopping, stopped) = oneshot::channel();
-    let server = axum::serve(listener, auth::router(pool, config, keys)).with_graceful_shutdown(
-        async move {
-            stop.await;
-            let _ = stopping.send(());
-        },
-    );
+    let (stopping, stopped) = watch::channel(false);
+    let told = |mut stopped: watch::Receiver<bool>| async move {
+        // An error means that nobody can tell any more, so it is over too.
+        let _ = stopped.wait_for(|stopped| *stopped).await;
+    };
+    let app = App::new(pool, config, keys);
+    let grpc = axum::serve(grpc_listener, auth::grpc(app.clone()))
+        .with_graceful_shutdown(told(stopped.clone()));
+    let server =
+        axum::serve(listener, auth::router(app)).with_graceful_shutdown(told(stopped.clone()));
+    tokio::spawn(async move {
+        stop.await;
+        let _ = stopping.send(true);
+    });
     // Axum alone would wait forever for a client that never finishes its request.
     tokio::select! {
-        result = server.into_future() => result?,
-        () = async { let _ = stopped.await; sleep(SHUTDOWN_TIMEOUT).await } => {
+        result = async { tokio::try_join!(server.into_future(), grpc.into_future()) } => { result?; }
+        () = async { told(stopped).await; sleep(SHUTDOWN_TIMEOUT).await } => {
             tracing::warn!("closed the connections that were still open");
         }
     }
     Ok(())
+}
+
+async fn listen(addr: SocketAddr) -> Result<TcpListener, String> {
+    let listener = TcpListener::bind(addr).await;
+    listener.map_err(|e| format!("cannot listen on {addr}: {e}"))
 }
 
 /// Asks twice without showing it on a terminal; otherwise one line from stdin, without its line end.
@@ -219,8 +233,8 @@ fn read_password() -> Result<String, Box<dyn Error>> {
 }
 
 /// SQLx retries a refused connection for 30 s (its default acquire timeout), then gives up.
-async fn open_database(config: &Config) -> Result<PgPool, String> {
-    let pool = PgPool::connect_with(config.postgres.clone())
+async fn open_database(postgres: &PgConnectOptions) -> Result<PgPool, String> {
+    let pool = PgPool::connect_with(postgres.clone())
         .await
         .map_err(|e| format!("cannot connect to PostgreSQL: {e}"))?;
     auth::migrate(&pool)
@@ -230,7 +244,7 @@ async fn open_database(config: &Config) -> Result<PgPool, String> {
     // From here on a request waits, and 30 s is too long for that.
     Ok(PgPoolOptions::new()
         .acquire_timeout(auth::ANSWER_TIMEOUT)
-        .connect_lazy_with(config.postgres.clone()))
+        .connect_lazy_with(postgres.clone()))
 }
 
 async fn stop_signal() {
