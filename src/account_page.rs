@@ -174,7 +174,7 @@ pub async fn rename(
         Err(elsewhere) => return elsewhere,
     };
     let rename = async {
-        let mut change = access::Change::begin(&app.pool, actor.session).await?;
+        let mut change = access::Change::begin(&app, actor.session).await?;
         let id = actor.person.id.to_string();
         users::update(&mut change, &id, &name, None).await?;
         change.commit().await
@@ -259,7 +259,7 @@ pub async fn change(
     };
     let old = stored.unwrap_or_default();
     let agent = user_agent(&headers);
-    let changed = accounts::change_credentials(&app.pool, actor.session, &old, &hash, agent);
+    let changed = accounts::change_credentials(&app, actor.session, &old, &hash, agent);
     match judged(changed).await {
         Some(Ok(Some(session))) => {
             let to = here(&visitor, &[("done", Some("credentials"))]);
@@ -290,7 +290,7 @@ pub async fn end_others(
         Err(elsewhere) => return elsewhere,
     };
     let end = async {
-        let mut change = access::Change::begin(&app.pool, actor.session).await?;
+        let mut change = access::Change::begin(&app, actor.session).await?;
         let others = Which::AllBut(actor.session);
         users::end_sessions(&mut change, actor.person.id, others).await?;
         change.commit().await

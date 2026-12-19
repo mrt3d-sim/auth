@@ -11,6 +11,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
+    App,
     access::{self, Change, Refusal},
     audit, hash,
     session::{self, Session, Which},
@@ -258,13 +259,13 @@ async fn replace_credentials(
 /// New credentials that a person chose while signed in, and knew the old ones for. Every session ends; the browser in
 /// front of them gets the new one. `None`: the old ones changed since they were checked.
 pub async fn change_credentials(
-    pool: &PgPool,
+    app: &App,
     session: Uuid,
     old_hash: &str,
     new_hash: &str,
     user_agent: Option<&str>,
 ) -> Result<Option<Session>, Refusal> {
-    let mut change = Change::begin(pool, session).await?;
+    let mut change = Change::begin(app, session).await?;
     let id = change.actor.person.id;
     let same: bool = sqlx::query_scalar(
         "SELECT credential_hash IS NOT DISTINCT FROM $2 FROM auth.users WHERE id = $1",

@@ -103,7 +103,7 @@ async fn read<T>(
 }
 
 async fn change<T>(app: &App, request: &Request<T>) -> Result<Change, Refusal> {
-    Change::begin(&app.pool, session_of(app, request)?).await
+    Change::begin(app, session_of(app, request)?).await
 }
 
 /// The rows of a page, and the page of the answer, which still lacks the total.

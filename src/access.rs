@@ -6,7 +6,13 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{accounts::Person, audit, session};
+use crate::{
+    App,
+    accounts::Person,
+    audit,
+    events::{Event, Events},
+    session,
+};
 
 /// Why a call is refused; the names are in the contract.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,13 +173,25 @@ pub async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx
 pub struct Change {
     pub db: Transaction<'static, Postgres>,
     pub actor: Actor,
+    events: Events,
+    to_send: Vec<Event>,
 }
 
 impl Change {
-    pub async fn begin(pool: &PgPool, session: Uuid) -> Result<Self, Refusal> {
-        let mut db = begin(pool).await?;
+    pub async fn begin(app: &App, session: Uuid) -> Result<Self, Refusal> {
+        let mut db = begin(&app.pool).await?;
         let actor = Actor::of(&mut db, session).await?;
-        Ok(Self { db, actor })
+        Ok(Self {
+            db,
+            actor,
+            events: app.events.clone(),
+            to_send: Vec::new(),
+        })
+    }
+
+    /// The other services learn it after the commit.
+    pub fn announce(&mut self, event: Event) {
+        self.to_send.push(event);
     }
 
     /// The audit row; see `audit::record` for what `detail` may not hold.
@@ -188,6 +206,8 @@ impl Change {
     }
 
     pub async fn commit(self) -> Result<(), Refusal> {
-        Ok(self.db.commit().await?)
+        self.db.commit().await?;
+        self.events.send(&self.to_send);
+        Ok(())
     }
 }

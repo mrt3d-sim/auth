@@ -5,7 +5,10 @@ use sqlx::{AssertSqlSafe, PgConnection, PgExecutor};
 use uuid::Uuid;
 
 use super::Slice;
-use crate::access::{Actor, Change, Reason, Refusal};
+use crate::{
+    access::{Actor, Change, Reason, Refusal},
+    events::Event,
+};
 
 #[derive(sqlx::FromRow)]
 pub struct Role {
@@ -264,6 +267,9 @@ pub async fn update_permissions(
     .bind(&changed)
     .fetch_all(&mut *change.db)
     .await?;
+    for (user, version) in &holders {
+        change.announce(Event::new("user.roles_changed", *user, *version));
+    }
     let mut roles: Vec<Role> = Vec::new();
     for Difference { role: code, .. } in differences {
         if !roles.iter().any(|role| role.code == *code) {

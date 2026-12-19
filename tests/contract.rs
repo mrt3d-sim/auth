@@ -6,19 +6,8 @@ use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use auth::keys::Verifier;
 use axum::http::Method;
-use common::{Answer, Browser, RIGHT, TestDb, required, router, unreachable_pool};
+use common::{Answer, Browser, RIGHT, TestDb, contract, openapi, router, unreachable_pool};
 use serde_json::{Value, json};
-
-/// `None` (skip) without `platform`, unless `AUTH_REQUIRE_PLATFORM=1`.
-fn contract(file: &str) -> Option<String> {
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../platform/contracts/auth");
-    let file = folder.join(file);
-    if !file.exists() && !required("AUTH_REQUIRE_PLATFORM") {
-        eprintln!("skipped: {} not found", file.display());
-        return None;
-    }
-    Some(fs::read_to_string(file).unwrap())
-}
 
 /// Validates status, media type, body and headers; returns the key of what it checked.
 fn check(contract: &Value, method: &str, path: &str, answer: &Answer) -> String {
@@ -59,13 +48,8 @@ fn check(contract: &Value, method: &str, path: &str, answer: &Answer) -> String 
 
 #[tokio::test]
 async fn answers_match_the_contract() {
-    let Some(contract) = contract("openapi.yaml") else {
+    let Some(contract) = openapi() else {
         return;
-    };
-    let contract: Value = {
-        // The key set has a member `y`, which old YAML reads as a boolean.
-        let options = serde_saphyr::options! { strict_booleans: true };
-        serde_saphyr::from_str_with_options(&contract, options).unwrap()
     };
     let Some((db, pool)) = TestDb::with_accounts("contract").await else {
         return;

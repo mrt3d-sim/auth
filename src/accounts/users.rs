@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     access::{Actor, Change, Reason, Refusal},
+    events::Event,
     session::{self, Which},
 };
 
@@ -234,12 +235,14 @@ pub async fn set_roles(change: &mut Change, id: &str, roles: &[String]) -> Resul
         .bind(&removed)
         .execute(&mut *change.db)
         .await?;
-    sqlx::query(
-        "UPDATE auth.users SET security_version = security_version + 1, updated_at = now() WHERE id = $1",
+    let version = sqlx::query_scalar(
+        "UPDATE auth.users SET security_version = security_version + 1, updated_at = now()
+          WHERE id = $1 RETURNING security_version",
     )
     .bind(id)
-    .execute(&mut *change.db)
+    .fetch_one(&mut *change.db)
     .await?;
+    change.announce(Event::new("user.roles_changed", id, version));
     let detail = json!({ "added": added, "removed": removed });
     let target = id.to_string();
     change
@@ -308,24 +311,28 @@ pub async fn delete(change: &mut Change, id: &str) -> Result<User, Refusal> {
 
 /// With the new security version and the audit row `user.<what happened>`.
 async fn set_status(change: &mut Change, id: Uuid, status: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let version = sqlx::query_scalar(
         "UPDATE auth.users
             SET status = $2, security_version = security_version + 1, updated_at = now(),
                 display_name = CASE WHEN $2 = 'deleted' THEN login ELSE display_name END,
                 email = CASE WHEN $2 = 'deleted' THEN NULL ELSE email END,
                 credential_hash = CASE WHEN $2 = 'deleted' THEN NULL ELSE credential_hash END,
                 google_sub = CASE WHEN $2 = 'deleted' THEN NULL ELSE google_sub END
-          WHERE id = $1",
+          WHERE id = $1 RETURNING security_version",
     )
     .bind(id)
     .bind(status)
-    .execute(&mut *change.db)
+    .fetch_one(&mut *change.db)
     .await?;
     let action = match status {
         "active" => "user.enabled",
         "disabled" => "user.disabled",
         _ => "user.deleted",
     };
+    // The sessions of an enabled account ended long ago, so the others have nothing to forget.
+    if status != "active" {
+        change.announce(Event::new(action, id, version));
+    }
     let target = id.to_string();
     change.record(action, ("user", &target), json!({})).await
 }

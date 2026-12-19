@@ -14,6 +14,7 @@ base64 = "=0.23.1"
 console = { version = "=0.16.8", default-features = false, features = ["std"] }
 getrandom = "=0.4.4"
 jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["rust_crypto"] }
+lapin = { version = "=4.13.0", default-features = false, features = ["tokio"] }
 lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1"] }
 p256 = "=0.14.0"
 prost = "=0.14.6"

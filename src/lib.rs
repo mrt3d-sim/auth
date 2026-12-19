@@ -8,6 +8,7 @@ mod assets;
 mod audit;
 pub mod config;
 mod cookies;
+mod events;
 mod grpc;
 mod hash;
 mod i18n;

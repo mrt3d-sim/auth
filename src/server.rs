@@ -19,6 +19,7 @@ use crate::{
     access::{Reason, Refusal},
     account_page, assets,
     config::Config,
+    events::Events,
     keys::Keys,
     limit::Limiter,
     link_pages::{
@@ -50,15 +51,18 @@ pub struct App {
     pub config: Arc<Config>,
     pub keys: Arc<Keys>,
     pub limiter: Arc<Limiter>,
+    pub events: Events,
 }
 
 impl App {
-    pub fn new(pool: PgPool, config: Config, keys: Keys) -> Self {
+    pub fn new(pool: PgPool, mut config: Config, keys: Keys) -> Self {
+        let events = Events::start(config.amqp.take());
         Self {
             pool,
             config: Arc::new(config),
             keys: Arc::new(keys),
             limiter: Arc::new(Limiter::new()),
+            events,
         }
     }
 }

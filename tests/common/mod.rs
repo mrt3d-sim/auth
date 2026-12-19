@@ -2,9 +2,10 @@
 
 use std::{
     collections::BTreeMap,
-    env,
+    env, fs,
     io::Write,
     net::TcpListener,
+    path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
 };
@@ -136,6 +137,23 @@ pub async fn texts(pool: &PgPool, sql: &str) -> Vec<String> {
         .fetch_all(pool)
         .await
         .unwrap()
+}
+
+/// A file of the contract. `None` (skip) without `platform`, unless `AUTH_REQUIRE_PLATFORM=1`.
+pub fn contract(file: &str) -> Option<String> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../platform/contracts/auth");
+    let file = folder.join(file);
+    if !file.exists() && !required("AUTH_REQUIRE_PLATFORM") {
+        eprintln!("skipped: {} not found", file.display());
+        return None;
+    }
+    Some(fs::read_to_string(file).unwrap())
+}
+
+pub fn openapi() -> Option<Value> {
+    // The key set has a member `y`, which old YAML reads as a boolean.
+    let options = serde_saphyr::options! { strict_booleans: true };
+    Some(serde_saphyr::from_str_with_options(&contract("openapi.yaml")?, options).unwrap())
 }
 
 pub fn required(variable: &str) -> bool {
@@ -307,6 +325,17 @@ impl Log {
                 .finish(),
         );
         (log, guard)
+    }
+
+    /// Waits until a line has this message.
+    pub async fn wait_for(&self, message: &str) {
+        for _ in 0..200 {
+            if String::from_utf8_lossy(&self.0.lock().unwrap()).contains(message) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("nobody logged: {message}");
     }
 
     /// The lines written since the last call.

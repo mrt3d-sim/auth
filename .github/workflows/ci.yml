@@ -33,6 +33,15 @@ jobs:
         ports:
           - 1025:1025
           - 8025:8025
+      rabbitmq:
+        image: rabbitmq:4.2.1-management-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +73,7 @@ jobs:
           AUTH_TEST_POSTGRES_DSN: postgres://mrt3d@localhost:5432/mrt3d?sslmode=disable
           AUTH_TEST_SMTP_URL: smtp://localhost:1025
           AUTH_TEST_MAILPIT_URL: http://localhost:8025
+          AUTH_TEST_AMQP_URL: amqp://guest:guest@localhost:5672/
         run: cargo test --locked
       - name: cargo deny
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5

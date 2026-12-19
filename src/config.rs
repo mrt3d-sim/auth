@@ -1,9 +1,10 @@
 use std::{net::SocketAddr, path::PathBuf};
 
+use lapin::uri::AMQPUri;
 use sqlx::postgres::PgConnectOptions;
 use url::Url;
 
-use crate::{keys::SigningKey, mail::Mailer, return_to};
+use crate::{events, keys::SigningKey, mail::Mailer, return_to};
 
 /// Not `Debug` on purpose: the connection options hold the DSN, which must never reach a log. The same is true of the
 /// signing keys.
@@ -26,6 +27,8 @@ pub struct Config {
     pub previous_key: Option<SigningKey>,
     /// `None`: no mail; links are handed over in another way.
     pub mailer: Option<Mailer>,
+    /// `None`: no events.
+    pub amqp: Option<AMQPUri>,
     /// Where a key that the service made survives a restart. The image sets it.
     pub key_file: Option<PathBuf>,
 }
@@ -83,6 +86,11 @@ impl Config {
                 Mailer::new(&url, from).ok_or("AUTH_SMTP_URL must be like smtp://mailpit:1025")
             })
             .transpose()?;
+        let amqp = value("AUTH_AMQP_URL")
+            .map(|url| {
+                events::address(&url).ok_or("AUTH_AMQP_URL must be like amqp://rabbitmq:5672/")
+            })
+            .transpose()?;
         let address = |name, default| or(name, default).parse().ok();
         Ok(Self {
             postgres: dsn
@@ -101,6 +109,7 @@ impl Config {
                 "AUTH_SIGNING_KEY_PREVIOUS must be a value that `auth key generate` printed",
             )?,
             mailer,
+            amqp,
             key_file: value("AUTH_KEY_FILE").map(PathBuf::from),
             public_origin,
             allowed_origins,
@@ -174,6 +183,7 @@ mod tests {
             "AUTH_KEY_FILE",
             "AUTH_SMTP_URL",
             "AUTH_MAIL_FROM",
+            "AUTH_AMQP_URL",
         ];
         for variables in [vec![], names.map(|name| (name, "")).to_vec()] {
             let config = config(&variables).ok().unwrap();
@@ -182,6 +192,7 @@ mod tests {
             assert_eq!(config.grpc_addr.to_string(), "0.0.0.0:9083");
             assert_eq!(config.public_origin, "http://localhost:8083");
             assert!(config.key_file.is_none() && config.mailer.is_none());
+            assert!(config.amqp.is_none());
             assert_eq!(
                 config.allowed_origins,
                 [
@@ -298,6 +309,7 @@ mod tests {
                 &["localhost", ".example.org", "example.org", "a; Secure"],
             ),
             ("AUTH_SIGNING_KEY", &["x", "AAAA"]),
+            ("AUTH_AMQP_URL", &["amqps://mq:5671", "mq:5672"]),
             (
                 "AUTH_SMTP_URL",
                 &["mailpit:1025", "http://mailpit", "smtps://mail.example.org"],

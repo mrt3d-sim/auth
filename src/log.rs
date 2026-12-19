@@ -63,7 +63,7 @@ fn is_request_id(value: &str) -> bool {
 }
 
 /// The keys of `RandomState` are random per process and differ per call; an id to search logs by needs no more.
-fn new_request_id() -> String {
+pub fn new_request_id() -> String {
     format!("{:016x}", RandomState::new().build_hasher().finish())
 }
 
@@ -81,6 +81,10 @@ where
         mut writer: Writer<'_>,
         event: &Event<'_>,
     ) -> fmt::Result {
+        // It repeats its trouble at every try; `events` says it once.
+        if event.metadata().target().starts_with("lapin") {
+            return Ok(());
+        }
         let mut line = Line(Map::new());
         event.record(&mut line);
         let Line(mut fields) = line;
