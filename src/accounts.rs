@@ -293,60 +293,6 @@ pub async fn change_credentials(
     Ok(session)
 }
 
-#[derive(Debug, PartialEq)]
-pub struct Imported {
-    pub copied: Vec<String>,
-    /// Logins that `auth` has already; nothing about them changes.
-    pub skipped: Vec<String>,
-}
-
-/// Copies the accounts of `cms` with their roles. `cms.users` is only read.
-pub async fn import_cms(pool: &PgPool) -> Result<Imported, String> {
-    let import = async {
-        let mut tx = pool.begin().await?;
-        let there: bool = sqlx::query_scalar("SELECT to_regclass('cms.users') IS NOT NULL")
-            .fetch_one(&mut *tx)
-            .await?;
-        if !there {
-            return Ok(None);
-        }
-        let copied: Vec<(Uuid, String)> = sqlx::query_as(
-            "INSERT INTO auth.users (login, display_name, credential_hash, created_at)
-             SELECT login, login, hash, created_at FROM cms.users ORDER BY id
-             ON CONFLICT (login) DO NOTHING RETURNING id, login",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
-        for (id, login) in &copied {
-            let role: String = sqlx::query_scalar(
-                "INSERT INTO auth.user_roles (user_id, role_code)
-                 SELECT $1, role FROM cms.users WHERE login = $2 RETURNING role_code",
-            )
-            .bind(id)
-            .bind(login)
-            .fetch_one(&mut *tx)
-            .await?;
-            let target = id.to_string();
-            let target = Some(("user", target.as_str()));
-            let detail = json!({ "from": "cms", "roles": [role] });
-            audit::record(&mut tx, None, "user.imported", target, detail).await?;
-        }
-        let copied: Vec<_> = copied.into_iter().map(|(_, login)| login).collect();
-        let skipped = sqlx::query_scalar(
-            "SELECT login FROM cms.users WHERE login <> ALL ($1::text[]) ORDER BY id",
-        )
-        .bind(&copied)
-        .fetch_all(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(Some(Imported { copied, skipped }))
-    };
-    import
-        .await
-        .map_err(text)?
-        .ok_or_else(|| "this database has no table cms.users".into())
-}
-
 /// Opens a session for a token of the command line; it ends with the token. Only an active account gets one.
 pub async fn for_token(
     pool: &PgPool,

@@ -312,59 +312,6 @@ async fn new_credentials_end_what_the_old_ones_opened() {
 }
 
 #[tokio::test]
-async fn the_accounts_of_cms_are_copied_once() {
-    let Some((db, pool)) = TestDb::with_accounts("cli_import").await else {
-        return;
-    };
-    let import = || command(&db, &["user", "import-cms"], None, "");
-    let (ok, _, log) = import();
-    assert!(!ok && log.contains("no table cms.users"), "{log}");
-
-    // As migration 0003 of cms has it; `edi` exists in both.
-    for sql in [
-        "CREATE SCHEMA cms",
-        "CREATE TABLE cms.users (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, login text NOT NULL UNIQUE,
-            role text NOT NULL, hash text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
-        "INSERT INTO cms.users (login, role, hash, created_at)
-         SELECT v.login, v.role, u.credential_hash, '2026-01-02' FROM auth.users u,
-            (VALUES ('eva', 'editor'), ('edi', 'owner'), ('oscar', 'owner')) v (login, role)
-         WHERE u.login = 'otto'",
-    ] {
-        run(&pool, sql).await.unwrap();
-    }
-    let before = texts(&pool, "SELECT c::text FROM cms.users c ORDER BY id").await;
-    let (ok, out, log) = import();
-    assert!(ok, "{log}");
-    assert_eq!(
-        out,
-        "Copied from cms: eva, oscar.\nAlready here, not changed: edi.\n"
-    );
-    let rows = "SELECT u.login || ' ' || r.role_code || ' ' || u.created_at::date FROM auth.users u
-        JOIN auth.user_roles r ON r.user_id = u.id WHERE u.login IN ('eva', 'oscar') ORDER BY 1";
-    assert_eq!(
-        texts(&pool, rows).await,
-        ["eva editor 2026-01-02", "oscar owner 2026-01-02"]
-    );
-    let edi = "SELECT r.role_code FROM auth.users u JOIN auth.user_roles r ON r.user_id = u.id
-        WHERE u.login = 'edi'";
-    assert_eq!(texts(&pool, edi).await, ["editor"]);
-    Browser::new(&router(&pool))
-        .sign_in("oscar", RIGHT)
-        .await
-        .location();
-
-    let (ok, out, _) = import();
-    assert!(ok);
-    assert_eq!(
-        out,
-        "Copied from cms: none.\nAlready here, not changed: eva, edi, oscar.\n"
-    );
-    let after = texts(&pool, "SELECT c::text FROM cms.users c ORDER BY id").await;
-    assert_eq!(before, after);
-    db.drop().await;
-}
-
-#[tokio::test]
 async fn a_token_from_the_command_line_opens_a_short_session() {
     let Some((db, pool)) = TestDb::with_accounts("cli_mint").await else {
         return;

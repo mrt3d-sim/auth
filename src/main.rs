@@ -32,7 +32,6 @@ const USAGE: &str = "usage:
   auth user create --login <name> --role <role> [--role <role>] [--email <address>] [--name <name>]
   auth user set-credentials --login <name>
                                         both ask for the password, or read one line from stdin
-  auth user import-cms                  copy the accounts of cms, once
   auth token mint --login <name>        print an access token for 10 minutes
   auth key generate                     print a new signing key for AUTH_SIGNING_KEY";
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -86,16 +85,6 @@ async fn command(arguments: &[&str], config: Result<Config, &'static str>) -> Ou
             println!(
                 "The password of {login} is replaced, and all sessions of this account ended."
             );
-            Ok(())
-        }
-        ["user", "import-cms"] => {
-            let done = accounts::import_cms(&open_database(&config?.postgres).await?).await?;
-            let list = |logins: &[String]| match logins {
-                [] => "none".into(),
-                logins => logins.join(", "),
-            };
-            println!("Copied from cms: {}.", list(&done.copied));
-            println!("Already here, not changed: {}.", list(&done.skipped));
             Ok(())
         }
         ["token", "mint", "--login", login] => mint(config?, login).await,

@@ -90,7 +90,6 @@ A missing DSN or an invalid value stops the process with exit code 1 and one log
 | `auth` | Serves |
 | `auth user create --login <name> --role <role> [--role …] [--email …] [--name …]` | Makes an account |
 | `auth user set-credentials --login <name>` | Replaces lost credentials and ends all sessions of the account |
-| `auth user import-cms` | Copies the accounts of `cms` with their roles. A second run changes nothing; `cms.users` stays as it is |
 | `auth token mint --login <name>` | Prints an access token for 10 minutes, for scripts: `Authorization: Bearer` |
 | `auth key generate` | Prints a new signing key |
 
@@ -152,7 +151,7 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 
 | Action | When |
 |---|---|
-| `user.created`, `user.imported` | A new account, or one copied from `cms` |
+| `user.created` | A new account |
 | `user.updated` | Display name or address, by an admin or on the account page |
 | `user.roles_changed` | With `added` and `removed` |
 | `user.disabled`, `user.enabled`, `user.deleted` | Status. A deleted account keeps its username and its rows |
