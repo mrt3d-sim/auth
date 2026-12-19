@@ -12,6 +12,8 @@ export interface Stack {
   auth: string;
   /** A small app on another port that plays the dashboard. */
   app: string;
+  /** The name of its container. */
+  container: string;
   /** The names of the cookies that came with each page load of the app. */
   seen: string[][];
   /** One statement on the database of this test. */
@@ -72,6 +74,7 @@ export const test = base.extend<{ stack: Stack }>({
     await use({
       auth,
       app,
+      container: name,
       seen,
       sql: (statement) => psql(database, statement),
     });
@@ -81,6 +84,10 @@ export const test = base.extend<{ stack: Stack }>({
   },
   baseURL: async ({ stack }, use) => use(stack.auth),
 });
+
+/** The claims of a token, not verified. */
+export const decodeJwt = (token: string): { perms: string[] } =>
+  JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { perms: string[] };
 
 export async function fillSignIn(page: Page, login: string, password = process.env['AUTH_E2E_INPUT'] ?? ''): Promise<void> {
   await page.locator('#login').fill(login);

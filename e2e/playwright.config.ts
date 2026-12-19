@@ -13,6 +13,8 @@ export default defineConfig({
   projects: [
     ...Object.entries(viewports).map(([name, [width, height]]) => ({
       name,
+      // Once is enough for what needs no browser.
+      ...(name === 'laptop' ? {} : { testIgnore: 'image.spec.ts' }),
       use: { browserName: 'chromium' as const, viewport: { width, height } },
     })),
     // Another engine has other rules for cookies and redirects.
