@@ -47,13 +47,20 @@ pub struct Client {
     pub issuer: String,
 }
 
+/// The person in front of this session has just shown that the account is theirs. Made only after `account_page::prove`.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Proof {
+    pub session: Uuid,
+    pub user: Uuid,
+}
+
 /// What a person wants from Google.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Intent {
     SignIn,
-    /// To the account of this session.
-    Link(Uuid),
+    /// To this account. A link is a new way in, so an open session alone is not enough for it.
+    Link(Proof),
     Invitation {
         code: String,
         display_name: String,
@@ -370,6 +377,8 @@ fn answer<T: DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn google() -> Google {
@@ -413,5 +422,26 @@ mod tests {
         old.exp -= FLOW_LIFE.as_secs() as i64 + 1;
         let cookie = google.seal(&old).unwrap();
         assert!(google.open(&cookie, &old.state).is_none());
+    }
+
+    #[test]
+    fn a_flow_that_links_without_proof_is_none_even_with_our_signature() {
+        let google = google();
+        let (session, user) = (Uuid::new_v4(), Uuid::new_v4());
+        let flow = Flow::new(Intent::Link(Proof { session, user }), None);
+        let key = EncodingKey::from_secret(&google.flow_key).unwrap();
+        for link in [
+            json!(session),
+            json!(null),
+            json!({ "session": session }),
+            json!({ "user": user }),
+        ] {
+            let mut claims = serde_json::to_value(&flow).unwrap();
+            claims["intent"]["link"] = link;
+            let cookie = encode(&Header::new(Algorithm::HS256), &claims, &key).unwrap();
+            assert!(google.open(&cookie, &flow.state).is_none(), "{claims}");
+        }
+        let cookie = google.seal(&flow).unwrap();
+        assert!(google.open(&cookie, &flow.state).is_some());
     }
 }

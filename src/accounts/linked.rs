@@ -8,6 +8,7 @@ use crate::{
     App,
     access::{Change, Reason, Refusal},
     audit,
+    google::Proof,
     session::{self, Session, Which},
 };
 
@@ -73,13 +74,17 @@ async fn ways(change: &mut Change) -> Result<(bool, bool), sqlx::Error> {
     .await
 }
 
-pub async fn link(app: &App, session: Uuid, sub: &str) -> Result<(), Refusal> {
-    let mut change = Change::begin(app, session).await?;
+/// New credentials end the session of a proof, so one that still works is about the credentials of now.
+pub async fn link(app: &App, proof: Proof, sub: &str) -> Result<(), Refusal> {
+    let mut change = Change::begin(app, proof.session).await?;
+    let user = change.actor.person.id;
+    if user != proof.user {
+        return Err(Reason::SessionEnded.into());
+    }
     // One at a time: the old one has to be unlinked first, which ends the sessions it opened.
     if let (_, true) = ways(&mut change).await? {
         return Err(Reason::Google("google_second").into());
     }
-    let user = change.actor.person.id;
     set(&mut change.db, user, Some(sub)).await?;
     change.commit().await
 }

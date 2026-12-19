@@ -295,6 +295,8 @@ mod tests {
         const { assert!(!Is::<google::Intent>::DEBUG) };
         const { assert!(!Is::<google::Identity>::DEBUG) };
         const { assert!(!Is::<crate::google_pages::CameBack>::DEBUG) };
+        const { assert!(!Is::<crate::google_pages::Start>::DEBUG) };
+        const { assert!(!Is::<crate::google_pages::Unlink>::DEBUG) };
     }
 
     #[test]

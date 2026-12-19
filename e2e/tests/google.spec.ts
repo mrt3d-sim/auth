@@ -29,6 +29,11 @@ for (const javaScriptEnabled of [true, false]) {
       await page.waitForURL(from);
 
       await page.goto(`/account?return_to=${encodeURIComponent(from)}`);
+      await page.locator('#current_to_link').fill('not the right one');
+      await page.getByRole('button', { name: 'Hubungkan akun Google' }).click();
+      await expect(page.getByRole('alert')).toContainText('salah atau belum diisi');
+      await expect(page.locator('#current_to_link')).toHaveValue('');
+      await page.locator('#current_to_link').fill(process.env['AUTH_E2E_INPUT'] ?? '');
       await through(page, 'Hubungkan akun Google');
       await expect(page.getByRole('status')).toContainText('Akun Google terhubung.');
       await signOut(page, stack);
@@ -43,6 +48,10 @@ for (const javaScriptEnabled of [true, false]) {
       expect(stack.sql("SELECT method FROM auth.sessions WHERE revoked_at IS NULL")).toBe('google');
 
       await page.goto('/account');
+      await page.locator('#current_to_unlink').fill('not the right one');
+      await page.getByRole('button', { name: 'Putuskan akun Google' }).click();
+      await expect(page.getByRole('alert')).toContainText('salah atau belum diisi');
+      await page.locator('#current_to_unlink').fill(process.env['AUTH_E2E_INPUT'] ?? '');
       await page.getByRole('button', { name: 'Putuskan akun Google' }).click();
       await expect(page.getByRole('status')).toContainText('Akun Google diputuskan.');
     });

@@ -5,7 +5,10 @@ mod common;
 
 use std::{sync::Arc, time::Instant};
 
-use auth::App;
+use auth::{
+    App,
+    google::{Flow, Intent, Proof},
+};
 use common::{
     Answer, Browser, DASHBOARD, Log, ORIGIN, RIGHT, TestDb, config,
     provider::{Change, Provider, asked},
@@ -16,6 +19,7 @@ use sqlx::PgPool;
 const NEW: &str = "another hunter2 sentence";
 const EDI: &str = "hunter2-sub-of-edi";
 const COOKIE: &str = "mrt3d_google";
+const LINK: [(&str, &str); 2] = [("intent", "link"), ("current", RIGHT)];
 
 async fn start(test: &str) -> Option<(TestDb, PgPool, Provider, App)> {
     let (db, pool) = TestDb::with_accounts(&format!("google_{test}")).await?;
@@ -45,7 +49,7 @@ async fn sign_in(browser: &mut Browser, provider: &Provider, sub: &str) -> Answe
 }
 
 async fn link(browser: &mut Browser, provider: &Provider, sub: &str) -> Answer {
-    let to = press(browser, &[("intent", "link"), ("return_to", DASHBOARD)]).await;
+    let to = press(browser, &[LINK[0], LINK[1], ("return_to", DASHBOARD)]).await;
     let back = provider.approve(&to, sub, "e@example.org");
     browser.get(&back).await
 }
@@ -404,7 +408,7 @@ async fn the_cookie_has_the_prefix_over_https() {
 }
 
 #[tokio::test]
-async fn an_open_session_links_and_unlinks() {
+async fn the_credentials_of_an_open_session_link_and_unlink() {
     let Some((db, pool, provider, app)) = start("link").await else {
         return;
     };
@@ -447,7 +451,7 @@ async fn an_open_session_links_and_unlinks() {
     assert_eq!(otto.state().await, "signed_in");
 
     // Started in one session and finished in another, or in none.
-    let to = press(&mut otto, &[("intent", "link")]).await;
+    let to = press(&mut otto, &LINK).await;
     let back = provider.approve(&to, "sub of otto", "o@example.org");
     let mut other = otto.clone();
     for name in ["mrt3d_access", "mrt3d_refresh"] {
@@ -455,7 +459,7 @@ async fn an_open_session_links_and_unlinks() {
         other.cookies.insert(name.into(), cookie);
     }
     assert_eq!(other.get(&back).await.status, 400);
-    let to = press(&mut otto, &[("intent", "link")]).await;
+    let to = press(&mut otto, &LINK).await;
     let back = provider.approve(&to, "sub of otto", "o@example.org");
     otto.post("/v1/session/sign-out", &[]).await;
     assert_eq!(otto.get(&back).await.status, 400);
@@ -467,7 +471,7 @@ async fn an_open_session_links_and_unlinks() {
 
     // The access token ran out at Google; the session goes on.
     otto.sign_in("otto", RIGHT).await.location();
-    let to = press(&mut otto, &[("intent", "link")]).await;
+    let to = press(&mut otto, &LINK).await;
     otto.cookies.get_mut("mrt3d_access").unwrap().0 = "old".into();
     let back = provider.approve(&to, "sub of otto", "o@example.org");
     let answer = otto.get(&back).await;
@@ -476,7 +480,7 @@ async fn an_open_session_links_and_unlinks() {
     // Without Google: every session that it may have opened ends, and this browser stays.
     phone.cookies.clear();
     sign_in(&mut phone, &provider, EDI).await.location();
-    let answer = laptop.post("/account/google/unlink", &[]).await;
+    let answer = laptop.post("/account/google/unlink", &LINK[1..]).await;
     let to = laptop.get(answer.location()).await.location().to_owned();
     assert_eq!(to, format!("{ORIGIN}/account?done=google_unlinked"));
     assert_eq!(laptop.state().await, "signed_in");
@@ -488,6 +492,106 @@ async fn an_open_session_links_and_unlinks() {
         actions(&pool, "edi").await,
         ["user.google_linked", "user.google_unlinked"]
     );
+    db.drop().await;
+}
+
+/// Whoever stole a session must not be able to stay with a Google account of their own.
+#[tokio::test]
+async fn an_open_session_alone_neither_links_nor_unlinks() {
+    let Some((db, pool, provider, app)) = start("proof").await else {
+        return;
+    };
+    let google = app.google.clone().unwrap();
+    let (log, _guard) = Log::start();
+    let mut browser = Browser::new(&auth::router(app));
+    browser.sign_in("edi", RIGHT).await.location();
+    let linked = "SELECT login FROM auth.users WHERE google_sub IS NOT NULL";
+    let none: [String; 0] = [];
+
+    // Missing, empty and wrong: nobody is sent to Google, and what was typed does not come back.
+    let wrong = "hunter2 of somebody else";
+    for proof in [vec![], vec![("current", "")], vec![("current", wrong)]] {
+        let mut fields = vec![("intent", "link"), ("return_to", DASHBOARD)];
+        fields.extend(proof);
+        let answer = browser.post("/google/start", &fields).await;
+        assert_eq!(answer.status, 422);
+        assert!(answer.set_cookies().is_empty());
+        assert!(answer.text.contains("salah atau belum diisi"));
+        assert!(answer.text.contains("wrong or missing"));
+        assert!(!answer.text.contains(wrong));
+        let back = format!(r#"name="return_to" value="{DASHBOARD}/""#);
+        assert!(answer.text.contains(&back), "the way back is kept");
+    }
+
+    // A flow that started as a sign-in, which needs no proof, links nothing.
+    let to = press(&mut browser, &[("intent", "sign_in")]).await;
+    let back = provider.approve(&to, "thief", "e@example.org");
+    let answer = browser.get(&back).await;
+    assert_eq!(answer.location(), "/sign-in?problem=google_unknown");
+    // The proof of another account, and that of another session.
+    let ids = "SELECT s.id || ' ' || s.user_id FROM auth.sessions s";
+    let ids = texts(&pool, ids).await[0].clone();
+    let (session, user) = ids.split_once(' ').unwrap();
+    let (session, user) = (session.parse().unwrap(), user.parse().unwrap());
+    let other = uuid::Uuid::new_v4();
+    for (proof, status) in [
+        (
+            Proof {
+                session,
+                user: other,
+            },
+            303,
+        ),
+        (
+            Proof {
+                session: other,
+                user,
+            },
+            400,
+        ),
+    ] {
+        let flow = Flow::new(Intent::Link(proof), None);
+        let to = google.address(&flow).await.unwrap();
+        let cookie = (google.seal(&flow).unwrap(), "/google/callback".to_owned());
+        browser.cookies.insert(COOKIE.into(), cookie);
+        let back = provider.approve(&to, "thief", "e@example.org");
+        let answer = browser.get(&back).await;
+        assert_eq!(answer.status, status);
+        assert!(status == 400 || answer.location() == "/account");
+    }
+    assert_eq!(texts(&pool, linked).await, none);
+
+    // The right one, and then credentials that changed while the person was at Google: the proof is worth nothing.
+    let to = press(&mut browser, &LINK).await;
+    let back = provider.approve(&to, EDI, "e@example.org");
+    let mut stale = browser.clone();
+    let fields = [LINK[1], ("password", NEW), ("again", NEW)];
+    let answer = browser.post("/account/credentials", &fields).await;
+    assert_eq!(answer.location(), "/account?done=credentials");
+    stale.get(&back).await;
+    assert_eq!(texts(&pool, linked).await, none);
+    let fields = [LINK[0], ("current", NEW)];
+    let to = press(&mut browser, &fields).await;
+    let back = provider.approve(&to, EDI, "e@example.org");
+    let answer = browser.get(&back).await;
+    browser.get(answer.location()).await.location();
+    assert_eq!(texts(&pool, linked).await, ["edi"]);
+
+    // The same for unlinking, also right after a sign-in with Google.
+    sign_in(&mut browser, &provider, EDI).await.location();
+    for proof in [vec![], vec![("current", wrong)]] {
+        let answer = browser.post("/account/google/unlink", &proof).await;
+        assert_eq!(answer.status, 422);
+        assert!(answer.text.contains("salah atau belum diisi") && !answer.text.contains(wrong));
+    }
+    assert_eq!(texts(&pool, linked).await, ["edi"]);
+    // Those were five wrong ones together: linking, unlinking and the sign-in page share one allowance.
+    let answer = browser
+        .post("/google/start", &[LINK[0], ("current", NEW)])
+        .await;
+    assert!(answer.status == 429 && answer.text.contains("Terlalu banyak percobaan"));
+    assert_eq!(texts(&pool, linked).await, ["edi"]);
+    assert!(!log.take().is_empty());
     db.drop().await;
 }
 
@@ -578,6 +682,13 @@ async fn an_invitation_needs_the_invited_address_and_then_first_credentials_are_
     assert!(html.contains("Masuk lagi dengan Google") && !html.contains(r#"id="again""#));
     let answer = browser.post("/account/credentials", &first).await;
     assert!(answer.status == 422 && answer.text.contains("lebih dari 15 menit"));
+    for (path, fields) in [
+        ("/account/google/unlink", &[][..]),
+        ("/google/start", &LINK[..1]),
+    ] {
+        let answer = browser.post(path, fields).await;
+        assert!(answer.status == 422 && answer.text.contains("lebih dari 15 menit"));
+    }
     let mut guess = first.to_vec();
     guess.push(("current", ""));
     assert_eq!(

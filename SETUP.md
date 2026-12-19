@@ -107,7 +107,7 @@ Everything else works without it, and no test needs it. To switch it on:
    It needs no JavaScript origin.
 3. Put the client ID into `AUTH_GOOGLE_CLIENT_ID` and the key that belongs to it into `AUTH_GOOGLE_CLIENT_KEY`, in the untracked `.env`,
    and start the service again. In the compose stack that is the `.env` of `platform`.
-4. Sign in with your username, open <http://localhost:8083/account> and link your Google account. From then on the button on the
-   sign-in page works for you.
+4. Sign in with your username, open <http://localhost:8083/account> and link your Google account; the form asks for your credentials
+   once more. From then on the button on the sign-in page works for you.
 
 With only one of the two set, the service does not start and says so.

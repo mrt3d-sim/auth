@@ -1,6 +1,7 @@
 //! Sign-in with Google, and linking a Google account (decision 215). Google never makes an account: a person signs in
-//! with one that is linked, and links it only while holding another key: an open session, an invitation or a set-up
-//! link. Google says who somebody is by `sub`, the only thing that is stored.
+//! with one that is linked, and links it only with another key: the credentials of the account, an invitation or a
+//! set-up link. An open session alone is none, because whoever stole one could stay. Google says who somebody is by
+//! `sub`, the only thing that is stored.
 
 use std::sync::Arc;
 
@@ -14,18 +15,17 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
-use uuid::Uuid;
 
 use crate::{
     App,
     access::Reason,
-    account_page::{Back, renewed, who},
+    account_page::{prove, renewed, who},
     accounts::{
         self, linked,
         links::{self, Way},
     },
     cookies,
-    google::{Flow, Google, Intent},
+    google::{Flow, Google, Intent, Proof},
     judged, link_pages,
     pages::{Visitor, failed, internal, signed_in, unavailable, user_agent},
     session::Session,
@@ -34,10 +34,14 @@ use crate::{
 
 pub const CALLBACK: &str = "/google/callback";
 
-/// A button on one of the pages. The page of a link sends its whole form, and nothing else of it is read.
+/// A button on one of the pages. The page of a link sends its whole form, and nothing else of it is read. Not `Debug`:
+/// it has the credentials.
 #[derive(Deserialize)]
 pub struct Start {
     intent: String,
+    /// The credentials of now, only to link.
+    #[serde(default)]
+    current: String,
     return_to: Option<String>,
     #[serde(default)]
     code: String,
@@ -81,10 +85,15 @@ pub async fn start(
         "sign_in" => Intent::SignIn,
         "link" => {
             let again = [("problem", Some("renewed"))];
-            match who(&app, &visitor, &headers, &again).await {
-                Ok(actor) => Intent::Link(actor.session),
+            let actor = match who(&app, &visitor, &headers, &again).await {
+                Ok(actor) => actor,
                 Err(elsewhere) => return elsewhere,
+            };
+            if let Err(refused) = prove(&app, &visitor, &headers, &actor, sent.current).await {
+                return refused;
             }
+            let (session, user) = (actor.session, actor.person.id);
+            Intent::Link(Proof { session, user })
         }
         kind @ ("invitation" | "setup") => {
             if let Err(over) = link_pages::still_open(&app, &visitor, kind, &sent.code).await {
@@ -195,7 +204,7 @@ async fn finish(
     // `None` inside: there is no such account, or the link is not open any more.
     let used: Option<Result<Option<Session>, Reason>> = match &flow.intent {
         Intent::SignIn => judged(linked::sign_in(pool, sub, agent)).await,
-        Intent::Link(session) => return link(app, &visitor, headers, *session, sub).await,
+        Intent::Link(proof) => return link(app, &visitor, headers, *proof, sub).await,
         Intent::Invitation { code, display_name } => {
             let name = display_name.trim();
             judged(links::accept(pool, code, name, way, agent)).await
@@ -233,21 +242,21 @@ async fn link(
     app: &App,
     visitor: &Visitor,
     headers: &HeaderMap,
-    session: Uuid,
+    proof: Proof,
     sub: &str,
 ) -> Response {
     let same = match Visit::of(app, headers).await {
         None => return unavailable(app, visitor),
-        Some(Visit::SignedIn(actor, _)) => actor.session == session,
+        Some(Visit::SignedIn(actor, _)) => actor.session == proof.session,
         // The access token ran out on the way. Whether the session goes on, the database knows.
         Some(Visit::Renewable) => true,
         Some(Visit::SignedOut) => false,
     };
-    let intent = Intent::Link(session);
+    let intent = Intent::Link(proof);
     if !same {
         return expired(app, visitor);
     }
-    match judged(linked::link(app, session, sub)).await {
+    match judged(linked::link(app, proof, sub)).await {
         None => unavailable(app, visitor),
         Some(Ok(())) => renewed(app, visitor, "google_linked"),
         Some(Err(Reason::Google(problem))) => back(&intent, visitor, problem),
@@ -256,20 +265,35 @@ async fn link(
     }
 }
 
+/// Not `Debug`: it has the credentials.
+#[derive(Deserialize)]
+pub struct Unlink {
+    #[serde(default)]
+    current: String,
+    return_to: Option<String>,
+}
+
 pub async fn unlink(
     State(app): State<App>,
     mut visitor: Visitor,
     headers: HeaderMap,
-    form: Result<Form<Back>, FormRejection>,
+    form: Result<Form<Unlink>, FormRejection>,
 ) -> Response {
-    let return_to = form.ok().and_then(|Form(form)| form.return_to);
-    visitor.return_to = return_to.and_then(|text| app.config.return_to(&text));
+    let sent = match form {
+        Ok(Form(sent)) => sent,
+        Err(error) => return failed(&app, &visitor, error.status(), "bad_form"),
+    };
+    visitor.return_to = sent.return_to.and_then(|text| app.config.return_to(&text));
     let again = [("problem", Some("renewed"))];
-    let session = match who(&app, &visitor, &headers, &again).await {
-        Ok(actor) => actor.session,
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
         Err(elsewhere) => return elsewhere,
     };
-    let intent = Intent::Link(session);
+    if let Err(refused) = prove(&app, &visitor, &headers, &actor, sent.current).await {
+        return refused;
+    }
+    let (session, user) = (actor.session, actor.person.id);
+    let intent = Intent::Link(Proof { session, user });
     match judged(linked::unlink(&app, session)).await {
         None => unavailable(&app, &visitor),
         Some(Ok(())) => renewed(&app, &visitor, "google_unlinked"),

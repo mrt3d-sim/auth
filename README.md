@@ -114,9 +114,10 @@ refresh by themselves. A key that the service made goes away with its container.
 - **`/account`** is for everybody who is signed in: display name, credentials (the old ones are asked, all other sessions end), the
   Google account, and the open sessions.
 - **Google** signs in an account that is linked, and never makes one: an unknown Google account gets a sentence, and nothing about it is
-  stored. Linking needs another key: an open session, an invitation (the address that Google has verified must be the invited one) or a
-  set-up link. Only `sub` is stored. Unlinking ends all other sessions, and is refused when Google is the last way in. An account with
-  Google alone can choose its first credentials within 15 minutes after a sign-in with Google.
+  stored. Linking needs another key: the credentials of the account, an invitation (the address that Google has verified must be the
+  invited one) or a set-up link. Only `sub` is stored. Unlinking asks for the credentials too, ends all other sessions, and is refused
+  when Google is the last way in. An account with Google alone has no credentials to ask for: what would need them is possible within 15
+  minutes after a sign-in with Google, such as choosing the first ones.
 - **The way to Google** is the authorization code flow with PKCE (S256), `state` and `nonce`. A signed cookie holds them for 10 minutes
   together with what the person wants; it works once. The ID token is checked for signature (RS256, keys of the provider, kept for an
   hour), issuer, audience, expiry, time of issue and nonce. A restart of `auth` ends the sign-ins that are at Google at that moment.

@@ -2,6 +2,19 @@
 {% macro back_field(return_to) %}
 {% if let Some(return_to) = return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
 {% endmacro %}
+{# One attribute per line: check-secrets refuses a quoted value beside the word. #}
+{% macro current_field(id, login) %}
+<input type="hidden" value="{{ login }}" autocomplete="username">
+<label for="{{ id }}">{{ i18n::tr("credentials.current") }}</label>
+<input
+  class="input"
+  id="{{ id }}"
+  name="current"
+  type="password"
+  autocomplete="current-password"
+  required
+>
+{% endmacro %}
 {% block main %}
 <div class="card wide">
   <h1>{{ i18n::tr("account.title") }}</h1>
@@ -40,17 +53,10 @@
     {% if user.credentials_set || fresh %}
     <form method="post" action="/account/credentials">
       {% call back_field(return_to) %}{% endcall %}
-      <input type="hidden" value="{{ user.person.login }}" autocomplete="username">
       {% if user.credentials_set %}
-      <label for="current">{{ i18n::tr("credentials.current") }}</label>
-      <input
-        class="input"
-        id="current"
-        name="current"
-        type="password"
-        autocomplete="current-password"
-        required
-      >
+      {% call current_field("current", user.person.login) %}{% endcall %}
+      {% else %}
+      <input type="hidden" value="{{ user.person.login }}" autocomplete="username">
       {% endif %}
       {% include "new_credentials.html" %}
       <button class="btn">{% if user.credentials_set %}{{ i18n::tr("account.change") }}{% else %}{{ i18n::tr("setup.title") }}{% endif %}</button>
@@ -70,12 +76,14 @@
     <p class="muted">{{ i18n::tr("google.not_linked") }}</p>
     <form method="post" action="/google/start">
       {% call back_field(return_to) %}{% endcall %}
+      {% call current_field("current_to_link", user.person.login) %}{% endcall %}
       <button class="btn" name="intent" value="link">{{ i18n::tr("google.link") }}</button>
     </form>
     {% else if user.credentials_set %}
     <p class="muted">{{ i18n::tr("google.linked") }}</p>
     <form method="post" action="/account/google/unlink">
       {% call back_field(return_to) %}{% endcall %}
+      {% call current_field("current_to_unlink", user.person.login) %}{% endcall %}
       <button class="btn">{{ i18n::tr("google.unlink") }}</button>
     </form>
     {% else %}

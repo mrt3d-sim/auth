@@ -218,41 +218,48 @@ pub struct Change {
     return_to: Option<String>,
 }
 
-/// Asks for the credentials of now before they change.
-async fn knows(
+/// Asks whoever sits at an open session to show that the account is theirs, before its ways in change: with the
+/// credentials of now, or, when it has none, with a sign-in through Google a moment ago. Returns the hash that was
+/// checked, or the page with the problem.
+pub async fn prove(
     app: &App,
     visitor: &Visitor,
     headers: &HeaderMap,
     actor: &Actor,
     current: String,
-    stored: &Option<String>,
-) -> Result<(), Response> {
+) -> Result<Option<String>, Response> {
     let refuse =
         async |status, problem| Err(show(app, visitor, actor, status, None, Some(problem)).await);
+    let stored = sqlx::query_scalar("SELECT credential_hash FROM auth.users WHERE id = $1")
+        .bind(actor.person.id);
+    let Some(stored): Option<Option<String>> = answer(stored.fetch_one(&app.pool)).await else {
+        return Err(unavailable(app, visitor));
+    };
+    let Some(hash) = &stored else {
+        return match answer(session::fresh_from_google(&app.pool, actor.session)).await {
+            None => Err(unavailable(app, visitor)),
+            Some(false) => refuse(StatusCode::UNPROCESSABLE_ENTITY, "google_again").await,
+            Some(true) => Ok(None),
+        };
+    };
     // The same allowance as on the sign-in page: an open session is no way to guess faster.
     let login = &actor.person.login;
     let sent_device = cookies::read(headers, cookies::device_name(&app.config));
-    let right_device = stored.as_deref().map(device);
-    let known_device =
-        right_device.is_some() && right_device.as_deref().map(sha256) == sent_device.map(sha256);
+    let known_device = Some(sha256(&device(hash))) == sent_device.map(sha256);
     let user = actor.person.id.to_string();
     if let Taken::No { first } = app.limiter.take(login, known_device) {
-        tracing::warn!(user, outcome = "limit", "change of credentials refused");
+        tracing::warn!(user, outcome = "limit", "change of a way in refused");
         if first && answer(throttled(app, Some(&user))).await.is_none() {
             return Err(unavailable(app, visitor));
         }
         return refuse(StatusCode::TOO_MANY_REQUESTS, "limit").await;
     }
     if !hash::verify(current, stored.clone()).await {
-        tracing::warn!(
-            user,
-            outcome = "credentials",
-            "change of credentials refused"
-        );
+        tracing::warn!(user, outcome = "credentials", "change of a way in refused");
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, "current").await;
     }
     app.limiter.give_back(login, known_device);
-    Ok(())
+    Ok(stored)
 }
 
 pub async fn change(
@@ -276,24 +283,10 @@ pub async fn change(
     if let Some(problem) = problem_of(&sent.password, &sent.again) {
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, problem).await;
     }
-    let id = actor.person.id;
-    let stored =
-        sqlx::query_scalar("SELECT credential_hash FROM auth.users WHERE id = $1").bind(id);
-    let Some(stored): Option<Option<String>> = answer(stored.fetch_one(&app.pool)).await else {
-        return unavailable(&app, &visitor);
+    let stored = match prove(&app, &visitor, &headers, &actor, sent.current).await {
+        Ok(stored) => stored,
+        Err(refused) => return refused,
     };
-    if stored.is_none() {
-        // Nothing to ask for, so Google has to have said a moment ago who this is.
-        match answer(session::fresh_from_google(&app.pool, actor.session)).await {
-            None => return unavailable(&app, &visitor),
-            Some(false) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, "google_again").await,
-            Some(true) => {}
-        }
-    } else if let Err(refused) =
-        knows(&app, &visitor, &headers, &actor, sent.current, &stored).await
-    {
-        return refused;
-    }
     let hash = match hash::create(sent.password).await {
         Ok(hash) => hash,
         Err(error) => {
@@ -316,7 +309,7 @@ pub async fn change(
 
 #[derive(Deserialize)]
 pub struct Back {
-    pub return_to: Option<String>,
+    return_to: Option<String>,
 }
 
 /// Every session but the one of this browser.
