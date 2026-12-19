@@ -209,7 +209,7 @@ async fn finish(
             let name = display_name.trim();
             judged(links::accept(pool, code, name, way, agent)).await
         }
-        Intent::Setup { code } => judged(links::set_up(pool, code, way, agent)).await,
+        Intent::Setup { code } => judged(links::set_up(app, code, way, agent)).await,
     };
     match (used, &flow.intent) {
         (None, _) => unavailable(app, &visitor),

@@ -21,7 +21,7 @@ How it fits:
   [cms](https://github.com/mrt3d-sim/cms) verify it with the public key set, without a call.
 - The admin of `cms` manages accounts, roles, invitations and the audit log over gRPC (port 9083). Each call carries the token of the
   person who acts, and `auth` applies the rules itself: nobody gives a right they do not hold.
-- When the rights of an account change, `auth` says so on RabbitMQ (exchange `mrt3d.auth`), so a token from before stops counting within
+- When the rights or the credentials of an account change, `auth` says so on RabbitMQ (exchange `mrt3d.auth`), so a token from before stops counting within
   about a second. Without RabbitMQ the 10 minutes of a token are the limit.
 - It shares a PostgreSQL database with them, but keeps everything in its own schema `auth`.
 - When it is down, nobody signs in and the controls stop within 10 minutes. The simulation and the views go on.
@@ -89,7 +89,7 @@ A missing DSN or an invalid value stops the process with exit code 1 and one log
 |---|---|
 | `auth` | Serves |
 | `auth user create --login <name> --role <role> [--role …] [--email …] [--name …]` | Makes an account |
-| `auth user set-credentials --login <name>` | Replaces lost credentials and ends all sessions of the account |
+| `auth user set-credentials --login <name>` | Replaces lost credentials and ends all sessions of the account. With `AUTH_AMQP_URL` it tells the other services by itself, also when the service is down; the answer says whether they know |
 | `auth token mint --login <name>` | Prints an access token for 10 minutes, for scripts: `Authorization: Bearer` |
 | `auth key generate` | Prints a new signing key |
 

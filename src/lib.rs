@@ -8,7 +8,7 @@ mod assets;
 mod audit;
 pub mod config;
 mod cookies;
-mod events;
+pub mod events;
 pub mod google;
 mod google_pages;
 mod grpc;

@@ -8,8 +8,10 @@ use uuid::Uuid;
 
 use super::{Row, Slice, created, insert, linked, normal_email, normal_login};
 use crate::{
+    App,
     access::{self, Actor, Change, Reason, Refusal},
     audit,
+    events::Event,
     google::Identity,
     session::{self, Session, Which, new_code, sha256},
 };
@@ -355,12 +357,12 @@ impl Way<'_> {
 /// Uses a set-up link up: what was chosen is the only way in from now on, because the link may be there to shut somebody
 /// out. No older session stays, and a first new one opens. `None`: it was not open any more.
 pub async fn set_up(
-    pool: &PgPool,
+    app: &App,
     code: &str,
     way: Way<'_>,
     user_agent: Option<&str>,
 ) -> Result<Option<Session>, Refusal> {
-    let mut tx = access::begin(pool).await?;
+    let mut tx = access::begin(&app.pool).await?;
     let found = setup_by_code(&mut tx, code).await?;
     if found.is_none_or(|found| found.state != "open") {
         return Ok(None);
@@ -378,10 +380,11 @@ pub async fn set_up(
         Way::Credentials(hash) => (Some(hash), None),
         Way::Google(identity) => (None, Some(&identity.sub)),
     };
-    let (had_credentials, had_google): (bool, bool) = sqlx::query_as(
+    let (had_credentials, had_google, version): (bool, bool, i32) = sqlx::query_as(
         "UPDATE auth.users SET credential_hash = $2, google_sub = $3, security_version = security_version + 1,
                 updated_at = now()
-          WHERE id = $1 RETURNING old.credential_hash IS NOT NULL, old.google_sub IS NOT NULL",
+          WHERE id = $1 RETURNING old.credential_hash IS NOT NULL, old.google_sub IS NOT NULL,
+                new.security_version",
     )
     .bind(user)
     .bind(hash)
@@ -414,6 +417,8 @@ pub async fn set_up(
     }
     let session = session::open(&mut tx, user, None, way.method(), user_agent).await?;
     tx.commit().await?;
+    let event = Event::new("user.credentials_changed", user, version);
+    app.events.send(&[event]);
     Ok(session)
 }
 

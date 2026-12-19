@@ -212,7 +212,7 @@ async fn use_link(
             let name = &sent.display_name;
             judged(links::accept(&app.pool, code, name, way, agent)).await
         }
-        _ => judged(links::set_up(&app.pool, code, way, agent)).await,
+        _ => judged(links::set_up(&app, code, way, agent)).await,
     };
     let route = if kind == "invitation" {
         INVITATION

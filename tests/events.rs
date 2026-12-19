@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{env, time::Duration, time::Instant};
+use std::{env, io::Write, process::Stdio, time::Duration, time::Instant};
 
 use auth::{
     App, accounts,
@@ -13,14 +13,17 @@ use auth::{
     },
 };
 use axum::Router;
-use common::{Browser, Log, RIGHT, TestDb, app, openapi, required, texts};
+use common::{
+    Browser, Log, ORIGIN, RIGHT, TestDb, app, openapi, program, provider::Provider, required, run,
+    texts,
+};
 use lapin::{
     Channel, Connection, ConnectionProperties, ExchangeKind,
     options::{BasicGetOptions, ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions},
     types::FieldTable,
 };
-use serde_json::{Value, json};
-use sqlx::PgPool;
+use serde_json::Value;
+use sqlx::{ConnectOptions, PgPool};
 use tokio::{
     io::copy_bidirectional,
     net::{TcpListener, TcpStream},
@@ -188,7 +191,6 @@ async fn every_change_of_rights_is_told_once_per_account() {
         changes: changes.into(),
     });
     owner.roles.update_role_permissions(request).await.unwrap();
-    // New credentials raise the version and tell nothing.
     let mut browser = Browser::new(&auth::router(app.clone()));
     browser.sign_in("edi", RIGHT).await;
     let fields = [
@@ -213,7 +215,7 @@ async fn every_change_of_rights_is_told_once_per_account() {
     });
     owner.users.delete_user(request).await.unwrap();
 
-    let events = consumer.take(&both, 5).await;
+    let events = consumer.take(&both, 6).await;
     let told: Vec<_> = events
         .iter()
         .map(|(key, payload)| {
@@ -236,24 +238,126 @@ async fn every_change_of_rights_is_told_once_per_account() {
     );
     assert_eq!(
         told[3..],
-        [("user.disabled", &*edi, 5), ("user.deleted", &*edi, 7)]
+        [
+            ("user.credentials_changed", &*edi, 4),
+            ("user.disabled", &*edi, 5),
+            ("user.deleted", &*edi, 7)
+        ]
     );
 
-    let mut schema = contract["components"]["schemas"]["UserEvent"].clone();
-    schema["components"] = contract["components"].clone();
-    let schema = jsonschema::draft202012::options()
-        .should_validate_formats(true)
-        .build(&schema)
-        .unwrap();
+    let schema = event_schema(&contract);
     for (key, payload) in &events {
         schema
             .validate(payload)
             .unwrap_or_else(|e| panic!("{payload}: {e}"));
-        assert_eq!(
-            (payload["type"].as_str(), &payload["request_id"]),
-            (Some(&**key), &json!("events-test"))
-        );
+        assert_eq!(payload["type"], **key);
+        // The browser of this test sends no id of its own.
+        if key != "user.credentials_changed" {
+            assert_eq!(payload["request_id"], "events-test");
+        }
     }
+    log.take();
+    db.drop().await;
+}
+
+fn event_schema(contract: &Value) -> jsonschema::Validator {
+    let mut schema = contract["components"]["schemas"]["UserEvent"].clone();
+    schema["components"] = contract["components"].clone();
+    jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .build(&schema)
+        .unwrap()
+}
+
+/// On the account page, with a link (as from an administrator and from `/forgot`), with Google and on the command line.
+#[tokio::test]
+async fn every_change_of_credentials_is_told_and_its_browser_goes_on() {
+    let Some(url) = broker() else { return };
+    let Some(contract) = openapi() else { return };
+    let Some((db, pool)) = TestDb::with_accounts("events_credentials").await else {
+        return;
+    };
+    const NEW: &str = "hunter2 and more of it";
+    let schema = event_schema(&contract);
+    let consumer = Consumer::start(&url).await;
+    let provider = Provider::start().await;
+    let (log, _guard) = Log::start();
+    let app = provider.app(&pool, &[("AUTH_AMQP_URL", &url)]);
+    log.wait_for("connected to RabbitMQ").await;
+    let edi = id_of(&pool, "edi").await;
+    let mut browser = Browser::new(&auth::router(app.clone()));
+    browser.sign_in("edi", RIGHT).await.location();
+
+    // One event for each change, also where two things change at once, and the token of the browser is as new.
+    let told = async |browser: &mut Browser, version: i32| {
+        let (key, payload) = consumer.take(&[&edi], 1).await.remove(0);
+        assert_eq!(key, "user.credentials_changed");
+        assert!(schema.is_valid(&payload), "{payload}");
+        assert_eq!(payload["security_version"], version);
+        let claims = app.keys.verifier.verify(browser.cookie("mrt3d_access"));
+        assert_eq!(claims.unwrap().ver, version);
+        assert_eq!(browser.state().await, "signed_in");
+    };
+    let new_link = async |by: &str| {
+        let code = uuid::Uuid::new_v4().simple().to_string();
+        let sql = format!(
+            "INSERT INTO auth.setup_links (code_hash, user_id, created_by, expires_at)
+             SELECT sha256('{code}'), '{edi}', {by}, now() + interval '1 hour'"
+        );
+        run(&pool, &sql).await.unwrap();
+        code
+    };
+
+    let fields = [("current", RIGHT), ("password", NEW), ("again", NEW)];
+    browser
+        .post("/account/credentials", &fields)
+        .await
+        .location();
+    told(&mut browser, 2).await;
+
+    let fields = [("intent", "link"), ("current", NEW)];
+    let to = browser.post("/google/start", &fields).await;
+    let back = provider.approve(to.location(), "sub-of-edi", "e@example.org");
+    let renew = browser.get(&back).await.location().to_owned();
+    browser.get(&renew).await.location();
+    told(&mut browser, 3).await;
+
+    let answer = browser.post("/account/google/unlink", &fields[1..]).await;
+    browser.get(answer.location()).await.location();
+    told(&mut browser, 4).await;
+
+    let olga = "(SELECT id FROM auth.users WHERE login = 'olga')";
+    for (by, version) in [(olga, 5), ("NULL", 6)] {
+        let path = format!("/setup/{}", new_link(by).await);
+        let fields = [("password", NEW), ("again", NEW)];
+        browser.post(&path, &fields).await.location();
+        told(&mut browser, version).await;
+    }
+    let code = new_link("NULL").await;
+    let to = browser
+        .post("/google/start", &[("intent", "setup"), ("code", &code)])
+        .await;
+    let back = provider.approve(to.location(), "sub-of-edi", "e@example.org");
+    let to = browser.get(&back).await.location().to_owned();
+    assert!(!to.starts_with(ORIGIN) && !to.contains("problem"), "{to}");
+    told(&mut browser, 7).await;
+
+    let mut process = program(db.options.to_url_lossy().as_ref())
+        .args(["user", "set-credentials", "--login", "edi"])
+        .env("AUTH_AMQP_URL", &url)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = process.stdin.take().unwrap().write_all(NEW.as_bytes());
+    input.unwrap();
+    let output = process.wait_with_output().unwrap();
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.contains("services were told"), "{out}");
+    let (key, payload) = consumer.take(&[&edi], 1).await.remove(0);
+    assert_eq!(key, "user.credentials_changed");
+    assert!(schema.is_valid(&payload), "{payload}");
+    assert_eq!(payload["security_version"], 8);
+    assert_eq!(browser.state().await, "signed_out");
     log.take();
     db.drop().await;
 }

@@ -8,6 +8,7 @@ use crate::{
     App,
     access::{Change, Reason, Refusal},
     audit,
+    events::Event,
     google::Proof,
     session::{self, Session, Which},
 };
@@ -33,21 +34,19 @@ pub async fn sign_in(
 }
 
 /// `None` takes the link away. Refused when the Google account belongs to somebody else here.
-pub(super) async fn set(
-    db: &mut PgConnection,
-    user: Uuid,
-    sub: Option<&str>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+async fn set(change: &mut Change, sub: Option<&str>) -> Result<(), sqlx::Error> {
+    let user = change.actor.person.id;
+    let version = sqlx::query_scalar(
         "UPDATE auth.users
             SET google_sub = $2, security_version = security_version + 1, updated_at = now()
-          WHERE id = $1",
+          WHERE id = $1 RETURNING security_version",
     )
     .bind(user)
     .bind(sub)
-    .execute(&mut *db)
+    .fetch_one(&mut *change.db)
     .await?;
-    record(db, user, sub.is_some()).await
+    change.announce(Event::new("user.credentials_changed", user, version));
+    record(&mut change.db, user, sub.is_some()).await
 }
 
 pub(super) async fn record(
@@ -85,7 +84,7 @@ pub async fn link(app: &App, proof: Proof, sub: &str) -> Result<(), Refusal> {
     if let (_, true) = ways(&mut change).await? {
         return Err(Reason::Google("google_second").into());
     }
-    set(&mut change.db, user, Some(sub)).await?;
+    set(&mut change, Some(sub)).await?;
     change.commit().await
 }
 
@@ -98,7 +97,7 @@ pub async fn unlink(app: &App, session: Uuid) -> Result<(), Refusal> {
         (false, true) => return Err(Reason::Google("google_last").into()),
         (true, true) => {}
     }
-    set(&mut change.db, user, None).await?;
+    set(&mut change, None).await?;
     let others = Which::AllBut(session);
     session::revoke(&mut change.db, user, others, "credentials_changed").await?;
     change.commit().await

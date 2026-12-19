@@ -14,7 +14,9 @@ use uuid::Uuid;
 use crate::{
     App,
     access::{self, Change, Refusal},
-    audit, hash,
+    audit,
+    events::Event,
+    hash,
     session::{self, Session, Which},
 };
 
@@ -223,8 +225,13 @@ async fn created(
     audit::record(db, actor, "user.created", target, detail).await
 }
 
-/// Gives an account new credentials on behalf of the command line, and ends what the old ones opened.
-pub async fn set_credentials(pool: &PgPool, login: &str, password: String) -> Result<(), String> {
+/// Gives an account new credentials on behalf of the command line, and ends what the old ones opened. The event is for
+/// the caller to send.
+pub async fn set_credentials(
+    pool: &PgPool,
+    login: &str,
+    password: String,
+) -> Result<Event, String> {
     let hash = new_hash(password).await?;
     let changed = async {
         let mut tx = access::begin(pool).await?;
@@ -234,39 +241,40 @@ pub async fn set_credentials(pool: &PgPool, login: &str, password: String) -> Re
         .bind(normal_login(login))
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(id) = id else { return Ok(false) };
-        replace_credentials(&mut tx, id, &hash, None).await?;
+        let Some(id) = id else { return Ok(None) };
+        let event = replace_credentials(&mut tx, id, &hash, None).await?;
         tx.commit().await?;
-        Ok(true)
+        Ok(Some(event))
     };
-    match changed.await.map_err(text)? {
-        true => Ok(()),
-        false => Err("there is no such account".into()),
-    }
+    changed
+        .await
+        .map_err(text)?
+        .ok_or_else(|| "there is no such account".into())
 }
 
 /// Stores new credentials and ends what the old ones opened: every session, and an open link that could replace the
-/// new ones again.
+/// new ones again. Returns what the other services have to know.
 async fn replace_credentials(
     db: &mut PgConnection,
     id: Uuid,
     hash: &str,
     actor: Option<Uuid>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<Event, sqlx::Error> {
+    let version = sqlx::query_scalar(
         "UPDATE auth.users
             SET credential_hash = $2, security_version = security_version + 1, updated_at = now()
-          WHERE id = $1",
+          WHERE id = $1 RETURNING security_version",
     )
     .bind(id)
     .bind(hash)
-    .execute(&mut *db)
+    .fetch_one(&mut *db)
     .await?;
     session::revoke(db, id, Which::All, "credentials_changed").await?;
     links::revoke_setup(db, id, false).await?;
     let target = id.to_string();
     let target = Some(("user", target.as_str()));
-    audit::record(db, actor, "user.credentials_changed", target, json!({})).await
+    audit::record(db, actor, "user.credentials_changed", target, json!({})).await?;
+    Ok(Event::new("user.credentials_changed", id, version))
 }
 
 /// New credentials that a person chose while signed in, and knew the old ones for. `old_hash`: `None` when there were
@@ -291,7 +299,8 @@ pub async fn change_credentials(
     if !same {
         return Ok(None);
     }
-    replace_credentials(&mut change.db, id, new_hash, Some(id)).await?;
+    let event = replace_credentials(&mut change.db, id, new_hash, Some(id)).await?;
+    change.announce(event);
     let session = session::open(&mut change.db, id, None, "credentials", user_agent).await?;
     change.commit().await?;
     Ok(session)

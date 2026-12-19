@@ -293,8 +293,11 @@ async fn new_credentials_end_what_the_old_ones_opened() {
             input,
         )
     };
-    let (ok, _, log) = set("olga", NEW);
-    assert!(ok, "{log}");
+    let (ok, out, log) = set("olga", NEW);
+    assert!(
+        ok && out.contains("not told: AUTH_AMQP_URL is not set"),
+        "{out}{log}"
+    );
     assert_eq!(browser.state().await, "signed_out");
     assert_eq!(browser.sign_in("olga", RIGHT).await.status, 401);
     browser.sign_in("olga", NEW).await.location();

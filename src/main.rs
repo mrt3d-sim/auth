@@ -12,6 +12,7 @@ use auth::{
     App,
     accounts::{self, NewAccount},
     config::Config,
+    events,
     keys::{self, Keys, SigningKey},
     log::JsonLines,
 };
@@ -81,9 +82,22 @@ async fn command(arguments: &[&str], config: Result<Config, &'static str>) -> Ou
             let config = config?;
             let password = read_password()?;
             let pool = open_database(&config.postgres).await?;
-            accounts::set_credentials(&pool, login, password).await?;
+            let event = accounts::set_credentials(&pool, login, password).await?;
             println!(
                 "The password of {login} is replaced, and all sessions of this account ended."
+            );
+            let told = match &config.amqp {
+                Some(address) => events::send_now(address, &event).await,
+                None => false,
+            };
+            println!(
+                "{}",
+                match told {
+                    true => "The other services were told to refuse its access tokens from before.",
+                    false =>
+                        "The other services were not told: AUTH_AMQP_URL is not set, or RabbitMQ does not answer. \
+                         They may accept its access tokens from before for up to 10 minutes.",
+                }
             );
             Ok(())
         }

@@ -1,5 +1,6 @@
 //! Tells the other services at once that the rights of an account changed (asyncapi.yaml of the contract). Best effort
 //! and after the commit: without RabbitMQ an event is lost, and the 10 minutes of an access token are the limit.
+//! Anything that raises `security_version` while a token of before may still count has an event.
 
 use std::time::Duration;
 
@@ -77,6 +78,17 @@ impl Events {
             let _ = sender.try_send((event.kind, event.payload()));
         }
     }
+}
+
+/// For the command line, which ends before a task in the background could publish. `false`: RabbitMQ did not take it.
+pub async fn send_now(address: &AMQPUri, event: &Event) -> bool {
+    let send = async {
+        let (_connection, channel) = connect(address).await?;
+        publish(&channel, event.kind, &event.payload()).await
+    };
+    timeout(2 * PATIENCE, send)
+        .await
+        .is_ok_and(|sent| sent.is_ok())
 }
 
 /// `amqp://user@host:5672/` means the first virtual host here, as in the other services; `lapin` reads it as none.
