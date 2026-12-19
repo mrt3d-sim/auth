@@ -1,0 +1,509 @@
+/* The pages of auth (docs/DESIGN.md of `platform`, "Grafik"). Header, menus and disclaimer as in dashboard and web. */
+
+@font-face {
+  font-family: 'Archivo Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  src: url(archivo-latin-ext-wdth-normal.woff2) format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Archivo Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  src: url(archivo-latin-wdth-normal.woff2) format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* Focus and jumps stop above the disclaimer. */
+  scroll-padding-bottom: calc(32px + var(--space-5));
+}
+
+body {
+  min-height: 100dvh;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
+  scrollbar-color: var(--border-control) transparent;
+}
+
+html[lang='id'] [data-lang='en'],
+html[lang='en'] [data-lang='id'],
+[hidden] {
+  display: none !important;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: var(--text-lg);
+  line-height: 26px;
+  font-weight: 650;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+main:focus {
+  outline: none;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-link {
+  position: fixed;
+  top: 6px;
+  left: var(--space-3);
+  z-index: calc(var(--z-menu) + 1);
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+/* ---------- header, 52 px ---------- */
+.header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-menu);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 52px;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  background: var(--surface);
+  border-bottom: var(--hairline) solid var(--grid);
+  line-height: 20px;
+}
+
+.brand {
+  flex: 1;
+}
+
+.logo-light {
+  display: block;
+}
+
+.logo-dark,
+:root[data-theme='dark'] .logo-light {
+  display: none;
+}
+
+:root[data-theme='dark'] .logo-dark {
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .logo-light {
+    display: none;
+  }
+  :root:not([data-theme]) .logo-dark {
+    display: block;
+  }
+}
+
+.header-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 36px;
+  min-width: 36px;
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard);
+}
+
+.header-control:hover {
+  background: var(--surface-2);
+}
+
+.header-control[aria-expanded='true'] {
+  background: var(--accent-soft);
+}
+
+/* Without JavaScript a link switches the language, and the theme is that of the system. */
+html:not(.js) .menu-root,
+html.js .lang-link {
+  display: none;
+}
+
+.menu-root {
+  position: relative;
+}
+
+.lang-button {
+  border-color: var(--grid);
+  background: var(--surface);
+  padding-inline: 7px;
+}
+
+.current {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+html[lang='id'] .lang-button [data-for='en'],
+html[lang='en'] .lang-button [data-for='id'],
+:root[data-theme='light'] .theme-button [data-for]:not([data-for='light']),
+:root[data-theme='dark'] .theme-button [data-for]:not([data-for='dark']),
+:root:not([data-theme]) .theme-button [data-for]:not([data-for='system']) {
+  display: none;
+}
+
+.flag {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 14px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 var(--hairline) var(--grid);
+}
+
+.tip {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: var(--z-menu);
+  padding: 4px 7px;
+  border-radius: 3px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Out of sight, but still the name of a button that has no other. */
+:not(:hover, :focus-visible) > .tip,
+[aria-expanded='true'] > .tip {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+:is(:hover, :focus-visible) > .tip {
+  animation: tip-in var(--dur-fast) var(--ease-enter) 300ms both;
+}
+
+:focus-visible > .tip {
+  animation-delay: 0ms;
+}
+
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  min-width: 220px;
+  padding: 6px;
+  border: var(--hairline) solid var(--grid);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  animation: tip-in var(--dur-base) var(--ease-enter);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+  padding: var(--space-2) 10px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--surface-2);
+}
+
+.menu-item[aria-checked='true'] {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.menu-check {
+  display: flex;
+  margin-left: auto;
+  color: var(--accent);
+}
+
+[aria-checked='false'] > .menu-check {
+  display: none;
+}
+
+.menu-hint {
+  margin: 6px 0 0;
+  padding: 6px 10px 4px;
+  border-top: var(--hairline) solid var(--grid);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 16px;
+}
+
+/* ---------- disclaimer (NFR-10, decisions 131 and 142): one line, 32 px, at the bottom of every view ---------- */
+.disclaimer {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: var(--z-disclaimer);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(32px + env(safe-area-inset-bottom));
+  padding: 0 var(--space-4) env(safe-area-inset-bottom);
+  background: var(--disclaimer-bg);
+  color: var(--disclaimer-text);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.disclaimer svg {
+  flex: none;
+}
+
+@media (width < 600px) {
+  .disclaimer {
+    gap: var(--space-1);
+    padding-inline: var(--space-3);
+    font-stretch: 75%;
+    font-variation-settings: 'wdth' 75;
+  }
+}
+
+/* Decision 151 */
+@media (width < 360px) {
+  .disclaimer {
+    height: auto;
+    min-height: 32px;
+    padding-block: var(--space-1);
+    white-space: normal;
+  }
+}
+
+/* ---------- page: one card ---------- */
+main {
+  flex: 1;
+  display: grid;
+  /* A little above the middle, where the eye looks for it. */
+  grid-template-rows: minmax(var(--space-5), 2fr) auto minmax(var(--space-5), 3fr);
+  justify-items: center;
+  padding: 0 var(--space-4) 32px;
+}
+
+.card {
+  grid-row: 2;
+  width: 100%;
+  max-width: 400px;
+  padding: var(--space-6);
+  border: var(--hairline) solid var(--grid);
+  border-radius: var(--radius-info);
+  background: var(--surface);
+}
+
+.card h1 + .muted {
+  margin-top: var(--space-1);
+}
+
+.status {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+form {
+  display: grid;
+  margin-top: var(--space-5);
+}
+
+label {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.input {
+  width: 100%;
+  min-height: var(--target-min);
+  margin-bottom: var(--space-4);
+  padding: 0 var(--space-3);
+  border: var(--hairline) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  /* Below 16 px, Safari on a phone zooms into the field. */
+  font-size: var(--text-md);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  padding: 0 var(--space-4);
+  border: var(--hairline) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard);
+}
+
+.btn:hover {
+  background: var(--surface-2);
+}
+
+.btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.btn-primary:hover {
+  background: color-mix(in oklab, var(--accent), var(--text) 14%);
+}
+
+form .btn {
+  margin-top: var(--space-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+.foot {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: var(--hairline) solid var(--grid);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+/* Status as icon, word and colour (NFR-22). */
+.notice {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  border-radius: var(--radius-info);
+  background: var(--crit-tint);
+  color: var(--crit-text);
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+@media (pointer: coarse), (width < 600px) {
+  .header-control,
+  .menu-item {
+    min-height: var(--target-min);
+    min-width: var(--target-min);
+  }
+}
+
+@media (width < 600px) {
+  .card {
+    padding: var(--space-5);
+  }
+}
+
+/* ---------- motion: colours fade on a theme change (decision 144) ---------- */
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-base);
+  animation-timing-function: var(--ease-standard);
+}

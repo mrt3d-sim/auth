@@ -1,0 +1,14 @@
+{
+  "name": "MRT3D Sim project mark",
+  "note": "original project mark",
+  "variant": "dark",
+  "ground": "dark grounds",
+  "colours": {
+    "ink": "#E5ECE9",
+    "accent": "#5BC4C9"
+  },
+  "generator": "scripts/splash/brand.ts",
+  "font": "https://raw.githubusercontent.com/Omnibus-Type/Archivo/211127690e8ff106c36c935f7e5e697114cff103/fonts/ttf/Archivo-SemiBold.ttf",
+  "fontLicence": "SIL Open Font License 1.1 (vendor/fonts/OFL.txt)",
+  "sha256": "a5fb6d4ec5b65606cc4c5934119cce5d8678935c229d384b6a20c3be46e6b51b"
+}

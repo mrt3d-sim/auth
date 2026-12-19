@@ -1,0 +1,147 @@
+/*
+ * MRT3D Sim — shared design tokens, direction B "Grafik" (owner decision 100).
+ * Single source for viewer, dashboard, web and api-docs; each app copies this file verbatim
+ * (design/README.md). Light + dark.
+ * Theme selection: <html data-theme="light|dark">; absent = follow the OS (system).
+ * Contrast of every text/UI pair is checked by design/contrast.py (result: design/contrast.md).
+ * No MRT Jakarta brand colours or typefaces (owner decision 104).
+ */
+
+/* ---------- theme-independent ---------- */
+:root {
+  /* type: Archivo (OFL, variable wght 100–900, wdth 62–125); self-host via @fontsource-variable/archivo */
+  --font-ui: "Archivo Variable", "Archivo", system-ui, sans-serif;
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace; /* code blocks in api-docs only */
+  --wdth-normal: 100;
+  --wdth-condensed: 82; /* time axes, table columns, train ids */
+
+  /* type scale, rem at 16 px root, ratio ≈1.2 (product) */
+  --text-xs: 0.75rem;   /* 12 / 16  units, axis ticks, timestamps (minimum) */
+  --text-sm: 0.8125rem; /* 13 / 18  table cells, chips */
+  --text-ui: 0.875rem;  /* 14 / 20  body, controls */
+  --text-md: 1rem;      /* 16 / 24  panel titles, web body */
+  --text-lg: 1.25rem;   /* 20 / 26  section titles, popup title */
+  --text-stat: 1.75rem; /* 28 / 32  KPI value */
+  --text-clock: 1.375rem; /* 22 / 26  clocks, tabular */
+  --text-display: clamp(2.25rem, 1.6rem + 2.6vw, 3.5rem); /* web hero only */
+  --leading-tight: 1.2;
+  --leading-ui: 1.45;
+  --leading-prose: 1.6;
+
+  /* space: 4 px grid */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+
+  /* shape: information is near-square, controls slightly softer */
+  --radius-info: 2px;    /* panels, chips, table, popover */
+  --radius-control: 6px; /* buttons, inputs, menus, toolbar */
+  --radius-sheet: 14px;  /* mobile bottom sheet top corners only */
+  --hairline: 1px;
+  --target-min: 44px;    /* touch; 32px allowed on pointer:fine desktop toolbars */
+
+  /* motion */
+  --dur-fast: 120ms; --dur-base: 200ms; --dur-slow: 320ms; --dur-highlight: 600ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+  --cam-preset: 1200ms; --cam-flyin: 2400ms;
+
+  /* layers */
+  --z-scene: 0; --z-hud: 10; --z-panel: 20; --z-sheet: 30; --z-menu: 40; --z-toast: 50; --z-disclaimer: 60;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 120ms; --cam-preset: 200ms; --cam-flyin: 200ms; }
+}
+
+/* ---------- light ("Terang", graph paper) ---------- */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F2F4F3;          /* page ground, cool graph paper */
+  --surface: #FFFFFF;     /* panels, popovers */
+  --surface-2: #E6EBE9;   /* second neutral layer: rails, toolbars, table header */
+  --surface-hud: rgb(255 255 255 / 0.92); /* HUD over the 3D canvas */
+  --grid: #D3DCD8;        /* chart grid, dividers (decorative only) */
+  --text: #161C1B;        /* graphite */
+  --text-muted: #4F5B57;
+  --border-control: #76827E; /* inputs, toggles, unfilled buttons (≥3:1) */
+  --accent: #086A71;      /* interaction: links, selected, primary fill */
+  --on-accent: #FFFFFF;
+  --accent-soft: #D7ECEC; /* selected row/tab background */
+  --focus: #086A71;       /* 2px ring + 2px offset */
+
+  /* data series (train graph, charts) */
+  --series-1: #4146A8;    /* Jalur 1 / northbound-from-BHI */
+  --series-2: #963468;    /* Jalur 2 */
+  --series-sched: #76827E;/* scheduled path, dashed */
+
+  /* status: signal = fills/marks (≥3:1), text = words (≥4.5:1), tint = chip ground */
+  --ok-signal: #23893F;   --ok-text: #1B6E33;   --ok-tint: #DDF1E2;
+  --warn-signal: #C26A12; --warn-text: #94500A; --warn-tint: #FBE8D2;
+  --crit-signal: #C8312A; --crit-text: #A8261F; --crit-tint: #F9DCD9;
+  --info-signal: #2F5EA8; --info-text: #2A5394; --info-tint: #DFE7F5;
+  --neutral-text: #4F5B57; --neutral-tint: #E6EBE9;
+
+  --shadow-pop: 0 1px 2px rgb(22 28 27 / 0.10), 0 8px 24px rgb(22 28 27 / 0.10);
+  --scrim: rgb(22 28 27 / 0.40);
+
+  /* disclaimer: always its own opaque ground */
+  --disclaimer-bg: #161C1B; --disclaimer-text: #F2F4F3; --disclaimer-muted: #B9C4C0;
+}
+
+/* ---------- dark ("Gelap", blackboard) ---------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #101514;
+  --surface: #172020;
+  --surface-2: #1E2827;
+  --surface-hud: rgb(23 32 32 / 0.90);
+  --grid: #2B3634;
+  --text: #E5ECE9;
+  --text-muted: #A3B1AD;
+  --border-control: #6F7F7A;
+  --accent: #5BC4C9;
+  --on-accent: #0B1514;
+  --accent-soft: #1B3B3D;
+  --focus: #5BC4C9;
+
+  --series-1: #8588EF;
+  --series-2: #EE93C3;
+  --series-sched: #7E8D89;
+
+  --ok-signal: #4CBF6E;   --ok-text: #86D9A0;   --ok-tint: #173323;
+  --warn-signal: #EC9A45; --warn-text: #F5B877; --warn-tint: #3A2A16;
+  --crit-signal: #FF6A5D; --crit-text: #FF9F95; --crit-tint: #3F1D1A;
+  --info-signal: #7FA6EC; --info-text: #A9C3F4; --info-tint: #1C2840;
+  --neutral-text: #A3B1AD; --neutral-tint: #1E2827;
+
+  --shadow-pop: 0 0 0 1px #2B3634, 0 8px 24px rgb(0 0 0 / 0.45);
+  --scrim: rgb(0 0 0 / 0.55);
+
+  --disclaimer-bg: #1E2827; --disclaimer-text: #E5ECE9; --disclaimer-muted: #A3B1AD;
+}
+
+/* system: no data-theme attribute → follow the OS */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #101514; --surface: #172020; --surface-2: #1E2827; --surface-hud: rgb(23 32 32 / 0.90);
+    --grid: #2B3634; --text: #E5ECE9; --text-muted: #A3B1AD; --border-control: #6F7F7A;
+    --accent: #5BC4C9; --on-accent: #0B1514; --accent-soft: #1B3B3D; --focus: #5BC4C9;
+    --series-1: #8588EF; --series-2: #EE93C3; --series-sched: #7E8D89;
+    --ok-signal: #4CBF6E; --ok-text: #86D9A0; --ok-tint: #173323;
+    --warn-signal: #EC9A45; --warn-text: #F5B877; --warn-tint: #3A2A16;
+    --crit-signal: #FF6A5D; --crit-text: #FF9F95; --crit-tint: #3F1D1A;
+    --info-signal: #7FA6EC; --info-text: #A9C3F4; --info-tint: #1C2840;
+    --neutral-text: #A3B1AD; --neutral-tint: #1E2827;
+    --shadow-pop: 0 0 0 1px #2B3634, 0 8px 24px rgb(0 0 0 / 0.45); --scrim: rgb(0 0 0 / 0.55);
+    --disclaimer-bg: #1E2827; --disclaimer-text: #E5ECE9; --disclaimer-muted: #A3B1AD;
+  }
+}
+
+/* status aliases: crowd level (SIM-13) and severity (SIM-19) keep contract names */
+:root {
+  --crowd-normal: var(--ok-signal);  --crowd-busy: var(--warn-signal);  --crowd-crowded: var(--crit-signal);
+  --sev-info: var(--info-signal);    --sev-warning: var(--warn-signal); --sev-critical: var(--crit-signal);
+}
