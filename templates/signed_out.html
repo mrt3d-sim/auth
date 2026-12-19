@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="card">
+  <h1>{{ i18n::tr("signed_out.title") }}</h1>
+  <p class="muted">{{ i18n::tr("signed_out.body") }}</p>
+  <p class="actions">
+    <a class="btn btn-primary" href="{{ back }}" data-app>{{ i18n::tr("signed_out.back") }}</a>
+    <a class="btn" href="{{ sign_in }}">{{ i18n::tr("signed_out.again") }}</a>
+  </p>
+</div>
+{% endblock %}

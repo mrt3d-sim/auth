@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="card">
+  <p class="status">{{ status }}</p>
+  <h1>{{ i18n::tr(frame.title.as_str()) }}</h1>
+  <p class="muted">{{ i18n::tr(body.as_str()) }}</p>
+  <p class="actions"><a class="btn" href="{{ sign_in }}">{{ i18n::tr("error.back") }}</a></p>
+</div>
+{% endblock %}

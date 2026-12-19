@@ -1,0 +1,60 @@
+{% macro menu(name, values) %}
+<div class="menu-root" data-menu="{{ name }}">
+  <button type="button" class="header-control {{ name }}-button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-{{ name }}">
+    <span class="sr-only"><span id="label-{{ name }}">{{ i18n::tr(format!("{name}.menu")) }}</span>: </span>
+    {% for value in values %}
+    <span class="current" data-for="{{ value }}">
+      {{ icons::choice(value, "button") }}
+      <span class="tip">{{ i18n::tr(format!("{name}.{value}")) }}</span>
+    </span>
+    {% endfor %}
+  </button>
+  <div class="menu" hidden>
+    <div role="menu" id="menu-{{ name }}" aria-labelledby="label-{{ name }}">
+      {% for value in values %}
+      <div role="menuitemradio" class="menu-item" tabindex="-1" data-value="{{ value }}" aria-checked="false">
+        {{ icons::choice(value, "item") }}
+        <span>{{ i18n::tr(format!("{name}.{value}")) }}</span>
+        <span class="menu-check">{{ icons::icon("check", 16) }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="menu-hint">{{ i18n::tr("pref.saved") }}</p>
+  </div>
+</div>
+{% endmacro %}
+<!doctype html>
+<html lang="{{ frame.lang.code() }}" data-title-id="{{ frame.title_in(&Lang::Id) }}" data-title-en="{{ frame.title_in(&Lang::En) }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ frame.title_in(&frame.lang) }}</title>
+  <script nonce="{{ frame.nonce }}">{{ HEAD_SCRIPT|safe }}</script>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/menu.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">{{ i18n::tr("skip.main") }}</a>
+  <header class="header">
+    <span class="brand">
+      <img class="logo-light" src="/assets/logo-light.png" width="123" height="22" alt="MRT3D Sim">
+      <img class="logo-dark" src="/assets/logo-dark.png" width="123" height="22" alt="MRT3D Sim">
+    </span>
+    {# Without JavaScript: the other language as a link, and the theme of the system. #}
+    <a class="header-control lang-link" href="{{ frame.other_lang }}" lang="{{ frame.lang.other().code() }}">
+      {{ icons::flag(frame.lang.other().code(), "link") }}
+      <span>{{ i18n::t("lang.name", frame.lang.other()) }}</span>
+    </a>
+    {% call menu("lang", ["id", "en"]) %}{% endcall %}
+    {% call menu("theme", ["light", "dark", "system"]) %}{% endcall %}
+  </header>
+  <main id="main" tabindex="-1">{% block main %}{% endblock %}</main>
+  {# NFR-10: at the bottom of every view, over everything else. #}
+  <footer class="disclaimer" data-testid="disclaimer">
+    {{ icons::icon("info", 16) }}
+    <p>{{ i18n::tr("disclaimer") }}</p>
+  </footer>
+</body>
+</html>
