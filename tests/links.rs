@@ -896,13 +896,6 @@ async fn no_link_goes_to_an_address_that_a_lesser_person_set() {
     assert_eq!(forgot(&pool, &mut visitor(), "edi").await, 4);
     assert!(setup_link(&app, "edi").await.email_sent);
 
-    // An invitation went to the address itself, whoever made it.
-    let invited = invite_by(&app, "lena", &fresh("nia"), "nia").await;
-    let link = path(&invited.accept_url);
-    assert_eq!(choose(&mut visitor(), link, NEW).await.status, 303);
-    let promote = "INSERT INTO auth.user_roles (user_id, role_code) SELECT id, 'owner' FROM auth.users WHERE login = 'nia'";
-    run(&pool, promote).await.unwrap();
-    assert_eq!(forgot(&pool, &mut visitor(), "nia").await, 6);
     db.drop().await;
 }
 
@@ -947,5 +940,38 @@ async fn who_is_disabled_or_deleted_leaves_no_open_link_behind() {
         }
         assert_eq!(texts(&pool, revoked).await, vec!["olga {}"; round + 1]);
     }
+    db.drop().await;
+}
+
+/// Whoever invites sees the link, so an accepted invitation does not prove whose address it names.
+#[tokio::test]
+async fn an_invitation_to_an_address_of_the_inviter_opens_no_later_owner() {
+    let Some((smtp, _)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = with_lena("invited_address").await else {
+        return;
+    };
+    let app = app(&pool, &[("AUTH_SMTP_URL", &smtp)]);
+    let visitor = || Browser::new(&router_with(&pool, &[("AUTH_SMTP_URL", &smtp)]));
+    let address = fresh("lena");
+    let invited = invite_by(&app, "lena", &address, "nia").await;
+    let mut nia = visitor();
+    let answer = choose(&mut nia, path(&invited.accept_url), NEW).await;
+    assert_eq!(answer.status, 303);
+    // As long as Lena may act on the account herself, the link goes out.
+    assert_eq!(forgot(&pool, &mut visitor(), "nia").await, 1);
+
+    let promote = "INSERT INTO auth.user_roles (user_id, role_code) SELECT id, 'owner' FROM auth.users WHERE login = 'nia'";
+    run(&pool, promote).await.unwrap();
+    for name in ["nia", &address] {
+        assert_eq!(forgot(&pool, &mut visitor(), name).await, 1, "{name}");
+    }
+    // Until the person says that the address is right.
+    nia.sign_in("nia", NEW).await;
+    let fields = [("email", &*address), ("current", NEW)];
+    let answer = nia.post("/account/email", &fields).await;
+    assert_eq!(answer.location(), "/account?done=email");
+    assert_eq!(forgot(&pool, &mut visitor(), "nia").await, 2);
     db.drop().await;
 }

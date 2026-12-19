@@ -462,7 +462,8 @@ pub async fn accept(
         login: &login,
         display_name: &display_name,
         email: Some(&email),
-        email_set_by: None,
+        // Whoever invites sees the link and may have named an address of their own. Google has verified it.
+        email_set_by: invited_by.filter(|_| google_sub.is_none()),
         hash,
         google_sub,
         roles: &roles,

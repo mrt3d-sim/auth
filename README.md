@@ -114,9 +114,10 @@ refresh by themselves. A key that the service made goes away with its container.
   Disabling or deleting a person also revokes the links and invitations they made.
 - **A set-up link leaves one way in**, the one that was chosen: credentials remove the Google account, and the other way round.
 - **`/forgot`** gives the same answer for every name, in the same time: 3 messages per name and then one in 10 minutes, over all 20 and then
-  one per minute. Without a mail server the page names an owner instead. A link goes only to an address that the person set or was
-  invited at, that came from the command line, or that was set by somebody who could make a set-up link for the account now. The
-  service does not know who set an address before this rule existed (migration 0007), and sends there.
+  one per minute. Without a mail server the page names an owner instead. A link goes only to an address that the person set, that
+  Google verified when they accepted the invitation, that came from the command line, or that was set by somebody who could make a
+  set-up link for the account now. Who invites sets the address, too, because they see the link; the person confirms it on `/account`.
+  The service does not know who set an address before this rule existed (migration 0007), and sends there.
 - **`/account`** is for everybody who is signed in: display name, address and credentials (both ask for the current
   ones; new ones end all other sessions), the Google account, and the open sessions. One's own address changes only here, and nobody
   makes a set-up link for themselves: an open session alone never becomes new credentials.

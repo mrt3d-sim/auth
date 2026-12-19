@@ -601,6 +601,9 @@ async fn an_invitation_needs_the_invited_address_and_then_first_credentials_are_
         return;
     };
     let code = new_link(&pool, "invitations", "nia").await;
+    let by_olga =
+        "UPDATE auth.invitations SET invited_by = (SELECT id FROM auth.users WHERE login = 'olga')";
+    run(&pool, by_olga).await.unwrap();
     let page = format!("/invitations/{code}");
     let mut browser = Browser::new(&auth::router(app));
     let html = browser.get(&page).await.text;
@@ -669,6 +672,9 @@ async fn an_invitation_needs_the_invited_address_and_then_first_credentials_are_
     assert_eq!(answer.location(), "/account?problem=google_last");
     let sub = "SELECT google_sub FROM auth.users WHERE login = 'nia'";
     assert_eq!(texts(&pool, sub).await, ["sub of nia"]);
+    // Google verified the address, so it does not hang on who invited.
+    let proven = "SELECT login FROM auth.users WHERE login = 'nia' AND email_set_by IS NULL";
+    assert_eq!(texts(&pool, proven).await, ["nia"]);
 
     // Own credentials without old ones: only a moment after Google.
     let first = [("password", NEW), ("again", NEW)];
