@@ -400,6 +400,11 @@ form {
   margin-top: var(--space-5);
 }
 
+/* The longest card with an error still fits a laptop. */
+.notice + form {
+  margin-top: var(--space-3);
+}
+
 label {
   margin-bottom: var(--space-1);
   font-size: var(--text-sm);
