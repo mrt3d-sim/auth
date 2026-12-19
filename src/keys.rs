@@ -44,6 +44,13 @@ pub struct Claims {
     pub login: String,
     /// Sorted.
     pub perms: Vec<String>,
+    /// The display name and the role codes, only for a page that shows who is signed in. A token may lack them.
+    // shortcut: a browser drops a cookie over 4096 bytes, which takes about 45 roles with the longest codes; leave
+    // `roles` out of such a token when somebody needs that many.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roles: Option<Vec<String>>,
     pub iat: i64,
     pub exp: i64,
 }
@@ -199,6 +206,8 @@ impl Keys {
             ver: person.security_version,
             login: person.login.clone(),
             perms: person.permissions.clone(),
+            name: Some(person.display_name.clone()),
+            roles: Some(person.roles.clone()),
             iat: now.unix_timestamp(),
             exp: (now + LIFETIME).min(session_ends).unix_timestamp(),
         };
@@ -218,6 +227,7 @@ mod tests {
             login: "dida".into(),
             display_name: "Dida".into(),
             security_version: 3,
+            roles: vec!["operator".into()],
             permissions: vec!["sim.control".into()],
         }
     }
@@ -275,6 +285,8 @@ mod tests {
             (person.id, session, 3)
         );
         assert_eq!(claims.exp - claims.iat, 600);
+        assert_eq!(claims.name.as_deref(), Some("Dida"));
+        assert_eq!(claims.roles.unwrap(), ["operator"]);
 
         // Never longer than the session.
         let token = keys

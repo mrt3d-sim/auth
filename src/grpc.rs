@@ -189,7 +189,7 @@ impl From<users::User> for User {
                 _ => UserStatus::Deleted,
             }
             .into(),
-            role_codes: user.roles,
+            role_codes: user.person.roles,
             permission_codes: user.person.permissions,
             security_version: user.person.security_version,
             credentials_set: user.credentials_set,

@@ -1747,6 +1747,7 @@ async fn nothing_hangs_without_the_database() {
             login: "olga".into(),
             display_name: "Olga".into(),
             security_version: 1,
+            roles: vec![],
             permissions: vec![],
         };
         let ends = time::OffsetDateTime::now_utc() + Duration::from_secs(60);

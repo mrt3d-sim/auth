@@ -140,6 +140,7 @@ async fn rights_come_from_the_tables_and_a_change_wants_for_a_new_token() {
     let user = browser.get("/v1/session").await.json()["user"].clone();
     assert_eq!(user["login"], "otto");
     assert_eq!(user["permissions"], json!(["sim.control"]));
+    assert_eq!(user["roles"], json!(["operator"]));
 
     run(
         &pool,
@@ -162,6 +163,7 @@ async fn rights_come_from_the_tables_and_a_change_wants_for_a_new_token() {
         ])
     );
     assert_eq!(user["admin_url"], "http://localhost:8082/admin");
+    assert_eq!(user["roles"], json!(["operator", "viewer"]));
 
     for status in ["disabled", "active"] {
         let sql = format!("UPDATE auth.users SET status = '{status}' WHERE login = 'otto'");

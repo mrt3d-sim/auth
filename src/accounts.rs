@@ -28,6 +28,8 @@ pub struct Person {
     pub login: String,
     pub display_name: String,
     pub security_version: i32,
+    /// Codes, sorted. For display; what a person may do stands in `permissions`.
+    pub roles: Vec<String>,
     /// `<module>.<action>` of all roles together, sorted.
     pub permissions: Vec<String>,
 }
@@ -36,6 +38,8 @@ pub struct Person {
 macro_rules! person {
     () => {
         r#"u.id, u.login, u.display_name, u.security_version, ARRAY(
+               SELECT r.role_code COLLATE "C" FROM auth.user_roles r WHERE r.user_id = u.id ORDER BY 1
+           ) AS roles, ARRAY(
                SELECT DISTINCT p.permission_code COLLATE "C"
                  FROM auth.user_roles r JOIN auth.role_permissions p USING (role_code)
                 WHERE r.user_id = u.id ORDER BY 1

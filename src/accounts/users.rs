@@ -23,8 +23,6 @@ pub struct User {
     pub email: Option<String>,
     /// `active`, `disabled` or `deleted`.
     pub status: String,
-    /// Sorted.
-    pub roles: Vec<String>,
     pub credentials_set: bool,
     pub google_linked: bool,
     pub created_at: OffsetDateTime,
@@ -37,9 +35,7 @@ macro_rules! user {
         concat!(
             person!(),
             r#", u.email, u.status, u.credential_hash IS NOT NULL AS credentials_set,
-               u.google_sub IS NOT NULL AS google_linked, u.created_at, u.last_sign_in_at, ARRAY(
-                   SELECT r.role_code COLLATE "C" FROM auth.user_roles r WHERE r.user_id = u.id ORDER BY 1
-               ) AS roles"#
+               u.google_sub IS NOT NULL AS google_linked, u.created_at, u.last_sign_in_at"#
         )
     };
 }
@@ -244,10 +240,18 @@ pub async fn set_roles(change: &mut Change, id: &str, roles: &[String]) -> Resul
         return Err(Reason::NotActive.into());
     }
     change.actor.gives_roles(&mut change.db, roles).await?;
-    let mut added: Vec<_> = roles.iter().filter(|r| !user.roles.contains(r)).collect();
+    let mut added: Vec<_> = roles
+        .iter()
+        .filter(|r| !user.person.roles.contains(r))
+        .collect();
     added.sort();
     added.dedup();
-    let removed: Vec<_> = user.roles.iter().filter(|r| !roles.contains(r)).collect();
+    let removed: Vec<_> = user
+        .person
+        .roles
+        .iter()
+        .filter(|r| !roles.contains(r))
+        .collect();
     if added.is_empty() && removed.is_empty() {
         return Ok(user);
     }
