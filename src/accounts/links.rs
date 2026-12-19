@@ -23,14 +23,15 @@ pub struct Link {
     pub expires_at: OffsetDateTime,
 }
 
-/// Makes the one open set-up link of an account; an earlier one stops working. `by`: nobody when the person asked.
+/// Makes a set-up link; an earlier one stops working. `by`: nobody when it was asked for on `/forgot`. Anybody can do
+/// that for any account, so such a link never ends one of an administrator.
 pub async fn new_setup(
     db: &mut PgConnection,
     user: Uuid,
     by: Option<Uuid>,
     hours: i32,
 ) -> Result<Link, sqlx::Error> {
-    revoke_setup(db, user).await?;
+    revoke_setup(db, user, by.is_none()).await?;
     let (code, hash) = new_code()?;
     let expires_at = sqlx::query_scalar(
         "INSERT INTO auth.setup_links (code_hash, user_id, created_by, expires_at)
@@ -49,12 +50,18 @@ pub async fn new_setup(
     Ok(Link { code, expires_at })
 }
 
-pub async fn revoke_setup(db: &mut PgConnection, user: Uuid) -> Result<(), sqlx::Error> {
+/// `only_asked`: only one that nobody in particular made.
+pub async fn revoke_setup(
+    db: &mut PgConnection,
+    user: Uuid,
+    only_asked: bool,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE auth.setup_links SET revoked_at = now()
-          WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL",
+          WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL AND (created_by IS NULL OR NOT $2)",
     )
     .bind(user)
+    .bind(only_asked)
     .execute(db)
     .await?;
     Ok(())

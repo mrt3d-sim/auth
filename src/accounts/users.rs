@@ -305,7 +305,7 @@ pub async fn delete(change: &mut Change, id: &str) -> Result<User, Refusal> {
         .execute(&mut *change.db)
         .await?;
     session::revoke(&mut change.db, id, Which::All, "deleted").await?;
-    links::revoke_setup(&mut change.db, id).await?;
+    links::revoke_setup(&mut change.db, id, false).await?;
     find(&mut *change.db, id).await
 }
 

@@ -250,7 +250,7 @@ async fn replace_credentials(
     .execute(&mut *db)
     .await?;
     session::revoke(db, id, Which::All, "credentials_changed").await?;
-    links::revoke_setup(db, id).await?;
+    links::revoke_setup(db, id, false).await?;
     let target = id.to_string();
     let target = Some(("user", target.as_str()));
     audit::record(db, actor, "user.credentials_changed", target, json!({})).await

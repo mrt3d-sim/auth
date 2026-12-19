@@ -527,6 +527,50 @@ async fn a_forgotten_account_gets_a_link_and_nobody_learns_whether_it_exists() {
     db.drop().await;
 }
 
+/// Anybody can press the button on `/forgot`, for any name.
+#[tokio::test]
+async fn a_stranger_cannot_end_the_link_of_an_administrator() {
+    let Some((db, pool, _)) = start("stranger").await else {
+        return;
+    };
+    run(
+        &pool,
+        "UPDATE auth.users SET email = 'edi@example.org' WHERE login = 'edi'",
+    )
+    .await
+    .unwrap();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let app = app(&pool, &[("AUTH_SMTP_URL", &format!("smtp://{closed}"))]);
+    let link = setup_link(&app, "edi").await;
+    let link = path(&link.url);
+    let mut browser = Browser::new(&auth::router(app.clone()));
+    let open = "SELECT (created_by IS NULL)::text FROM auth.setup_links
+        WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY 1";
+    let (log, _guard) = Log::start();
+    for _ in 0..2 {
+        browser.post("/forgot", &[("login", "edi")]).await;
+        log.wait_for("a message was not sent").await;
+        log.take();
+        assert_eq!(texts(&pool, open).await, ["false", "true"]);
+        assert_eq!(browser.get(link).await.status, 200);
+    }
+    // An administrator who makes a new one ends both, and so does its use.
+    let newer = setup_link(&app, "edi").await;
+    assert_eq!(texts(&pool, open).await, ["false"]);
+    assert_eq!(browser.get(link).await.status, 410);
+    browser.post("/forgot", &[("login", "edi")]).await;
+    log.wait_for("a message was not sent").await;
+    assert_eq!(
+        choose(&mut browser, path(&newer.url), NEW).await.status,
+        303
+    );
+    assert!(texts(&pool, open).await.is_empty());
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn without_a_mail_server_the_page_names_an_owner() {
     let Some((db, pool, app)) = start("off").await else {
