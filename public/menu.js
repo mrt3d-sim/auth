@@ -32,6 +32,23 @@ const apply = {
   },
 };
 
+// Decision 144: what somebody changes here goes back to the app with them, also by way of another page of this service.
+function handOver(name, value) {
+  const changed = (address) => {
+    const url = new URL(address);
+    if (url.origin !== location.origin) url.searchParams.set(name, value);
+    return url.href;
+  };
+  for (const field of document.querySelectorAll('input[name=return_to]')) field.value = changed(field.value);
+  for (const link of document.querySelectorAll('a[href*="return_to="]')) {
+    const url = new URL(link.href);
+    const to = url.searchParams.get('return_to');
+    if (url.origin !== location.origin || !to) continue;
+    url.searchParams.set('return_to', changed(to));
+    link.href = url.href;
+  }
+}
+
 for (const root of document.querySelectorAll('.menu-root')) {
   const name = root.dataset.menu;
   const button = root.querySelector('button');
@@ -57,6 +74,7 @@ for (const root of document.querySelectorAll('.menu-root')) {
   const choose = (item) => {
     store(name, item.dataset.value);
     apply[name](item.dataset.value);
+    handOver(name, item.dataset.value);
     for (const other of items) other.setAttribute('aria-checked', String(other === item));
     close();
   };

@@ -2,15 +2,15 @@
 //! database has the SHA-256 of a code, and only the answer that made a link has the code itself.
 
 use serde_json::json;
-use sqlx::{AssertSqlSafe, PgConnection, PgExecutor};
+use sqlx::{AssertSqlSafe, PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Slice, normal_email, normal_login};
+use super::{Row, Slice, created, insert, normal_email, normal_login};
 use crate::{
-    access::{Actor, Change, Reason, Refusal},
+    access::{self, Actor, Change, Reason, Refusal},
     audit,
-    session::new_code,
+    session::{self, Session, new_code, sha256},
 };
 
 /// A link that an administrator made.
@@ -221,4 +221,152 @@ pub async fn revoke_invitation(change: &mut Change, id: &str) -> Result<Invitati
         .record("invitation.revoked", ("invitation", &id), json!({}))
         .await?;
     find(&mut *change.db, &id).await
+}
+
+/// What a page shows about a link.
+#[derive(sqlx::FromRow)]
+pub struct Found {
+    pub login: String,
+    /// Only of an invitation.
+    pub email: Option<String>,
+    /// `open`, `used`, `expired` or `revoked`.
+    pub state: String,
+}
+
+/// `None`: there was never such a link.
+pub async fn setup_by_code(
+    db: impl PgExecutor<'_>,
+    code: &str,
+) -> Result<Option<Found>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT u.login, NULL AS email,
+                CASE WHEN l.used_at IS NOT NULL THEN 'used' WHEN l.revoked_at < l.expires_at THEN 'revoked'
+                     WHEN l.expires_at <= now() THEN 'expired' WHEN u.status <> 'active' THEN 'revoked'
+                     ELSE 'open' END AS state
+           FROM auth.setup_links l JOIN auth.users u ON u.id = l.user_id WHERE l.code_hash = $1",
+    )
+    .bind(sha256(code))
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn invitation_by_code(
+    db: impl PgExecutor<'_>,
+    code: &str,
+) -> Result<Option<Found>, sqlx::Error> {
+    let sql = format!(
+        "SELECT i.login, i.email, CASE i.status WHEN 'pending' THEN 'open' WHEN 'accepted' THEN 'used' ELSE i.status END
+             AS state FROM ({INVITATIONS}) i JOIN auth.invitations c ON c.id = i.id WHERE c.code_hash = $1"
+    );
+    sqlx::query_as(AssertSqlSafe(sql))
+        .bind(sha256(code))
+        .fetch_optional(db)
+        .await
+}
+
+/// Uses a set-up link up: new credentials, no older session, and a first new one. `None`: it was not open any more.
+pub async fn set_up(
+    pool: &PgPool,
+    code: &str,
+    hash: &str,
+    user_agent: Option<&str>,
+) -> Result<Option<Session>, sqlx::Error> {
+    let mut tx = access::begin(pool).await?;
+    let user: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE auth.setup_links l SET used_at = now() FROM auth.users u
+          WHERE l.code_hash = $1 AND l.used_at IS NULL AND l.revoked_at IS NULL AND l.expires_at > now()
+            AND u.id = l.user_id AND u.status = 'active' RETURNING u.id",
+    )
+    .bind(sha256(code))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(user) = user else { return Ok(None) };
+    super::replace_credentials(&mut tx, user, hash, Some(user)).await?;
+    let session = session::open(&mut tx, user, None, "link", user_agent).await?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+/// Uses an invitation up: the account, its roles and a first session. `None`: it was not open any more.
+pub async fn accept(
+    pool: &PgPool,
+    code: &str,
+    display_name: &str,
+    hash: &str,
+    user_agent: Option<&str>,
+) -> Result<Option<Session>, Refusal> {
+    let display_name = super::normal_name(display_name).ok_or(Reason::InvalidDisplayName)?;
+    let mut tx = access::begin(pool).await?;
+    let invitation: Option<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, email, login, invited_by FROM auth.invitations WHERE code_hash = $1",
+    )
+    .bind(sha256(code))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, email, login, invited_by)) = invitation else {
+        return Ok(None);
+    };
+    let roles: Vec<String> = sqlx::query_scalar(
+        "SELECT role_code FROM auth.invitation_roles WHERE invitation_id = $1 ORDER BY 1",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let row = Row {
+        login: &login,
+        display_name: &display_name,
+        email: Some(&email),
+        hash: Some(hash),
+        roles: &roles,
+    };
+    let user = insert(&mut tx, row, invited_by).await?;
+    // The account exists first, because the invitation refers to it. Without a row here, it goes again.
+    let used = sqlx::query(
+        "UPDATE auth.invitations SET accepted_at = now(), accepted_user_id = $2
+          WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(id)
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+    if used.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let detail = json!({ "roles": roles, "invitation": id });
+    created(&mut tx, Some(user), user, detail).await?;
+    let target = id.to_string();
+    let target = Some(("invitation", target.as_str()));
+    audit::record(
+        &mut tx,
+        Some(user),
+        "invitation.accepted",
+        target,
+        json!({}),
+    )
+    .await?;
+    let session = session::open(&mut tx, user, None, "link", user_agent).await?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+/// For somebody who forgot their credentials: the address of an active account with this login or address.
+pub async fn address_of(
+    db: impl PgExecutor<'_>,
+    name: &str,
+) -> Result<Option<(Uuid, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, login, email FROM auth.users
+          WHERE (login = $1 OR email = $1) AND status = 'active' AND email IS NOT NULL",
+    )
+    .bind(name)
+    .fetch_optional(db)
+    .await
+}
+
+/// A link that the person asked for, valid for one hour.
+pub async fn forgotten(pool: &PgPool, user: Uuid) -> Result<Link, sqlx::Error> {
+    let mut tx = access::begin(pool).await?;
+    let link = new_setup(&mut tx, user, None, 1).await?;
+    tx.commit().await?;
+    Ok(link)
 }

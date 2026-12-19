@@ -42,6 +42,14 @@ pub async fn request_id(request: Request, next: Next) -> Response {
     response
 }
 
+/// Goes on with the work after the answer, under the same request id.
+pub fn spawn(work: impl Future<Output = ()> + Send + 'static) {
+    match current_request_id() {
+        Some(id) => tokio::spawn(REQUEST_ID.scope(id, work)),
+        None => tokio::spawn(work),
+    };
+}
+
 /// The id of the request that is being answered; none on the command line.
 pub fn current_request_id() -> Option<String> {
     REQUEST_ID.try_with(String::clone).ok()

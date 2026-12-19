@@ -1,0 +1,6 @@
+{% if let Some(problem) = problem %}
+<div class="notice" data-tone="crit" role="alert" id="problem">
+  {{ icons::icon("alert", 18) }}
+  <p>{{ i18n::tr(format!("problem.{problem}")) }}</p>
+</div>
+{% endif %}

@@ -28,6 +28,11 @@ jobs:
           --health-interval 2s
           --health-timeout 2s
           --health-retries 30
+      mailpit:
+        image: axllent/mailpit:v1.35.1
+        ports:
+          - 1025:1025
+          - 8025:8025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +62,8 @@ jobs:
           AUTH_REQUIRE_INFRA: "1"
           AUTH_REQUIRE_PLATFORM: "1"
           AUTH_TEST_POSTGRES_DSN: postgres://mrt3d@localhost:5432/mrt3d?sslmode=disable
+          AUTH_TEST_SMTP_URL: smtp://localhost:1025
+          AUTH_TEST_MAILPIT_URL: http://localhost:8025
         run: cargo test --locked
       - name: cargo deny
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5

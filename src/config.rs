@@ -3,7 +3,7 @@ use std::{net::SocketAddr, path::PathBuf};
 use sqlx::postgres::PgConnectOptions;
 use url::Url;
 
-use crate::{keys::SigningKey, return_to};
+use crate::{keys::SigningKey, mail::Mailer, return_to};
 
 /// Not `Debug` on purpose: the connection options hold the DSN, which must never reach a log. The same is true of the
 /// signing keys.
@@ -24,6 +24,8 @@ pub struct Config {
     /// `None`: the service makes one at start.
     pub signing_key: Option<SigningKey>,
     pub previous_key: Option<SigningKey>,
+    /// `None`: no mail; links are handed over in another way.
+    pub mailer: Option<Mailer>,
     /// Where a key that the service made survives a restart. The image sets it.
     pub key_file: Option<PathBuf>,
 }
@@ -72,6 +74,15 @@ impl Config {
             None => Some(None),
             Some(text) => SigningKey::parse(&text).map(Some),
         };
+        let from = or("AUTH_MAIL_FROM", "mrt3d-sim@localhost");
+        let from = from
+            .parse()
+            .map_err(|_| "AUTH_MAIL_FROM must be an e-mail address")?;
+        let mailer = value("AUTH_SMTP_URL")
+            .map(|url| {
+                Mailer::new(&url, from).ok_or("AUTH_SMTP_URL must be like smtp://mailpit:1025")
+            })
+            .transpose()?;
         let address = |name, default| or(name, default).parse().ok();
         Ok(Self {
             postgres: dsn
@@ -89,10 +100,17 @@ impl Config {
             previous_key: key("AUTH_SIGNING_KEY_PREVIOUS").ok_or(
                 "AUTH_SIGNING_KEY_PREVIOUS must be a value that `auth key generate` printed",
             )?,
+            mailer,
             key_file: value("AUTH_KEY_FILE").map(PathBuf::from),
             public_origin,
             allowed_origins,
         })
+    }
+
+    /// Where a page may send a person back to: an app, or the account page.
+    pub fn return_to(&self, text: &str) -> Option<Url> {
+        return_to::checked(text, &self.allowed_origins)
+            .or_else(|| return_to::own_account(text, &self.public_origin))
     }
 
     /// A page of this service, as a link for somebody elsewhere.
@@ -154,6 +172,8 @@ mod tests {
             "AUTH_SIGNING_KEY",
             "AUTH_SIGNING_KEY_PREVIOUS",
             "AUTH_KEY_FILE",
+            "AUTH_SMTP_URL",
+            "AUTH_MAIL_FROM",
         ];
         for variables in [vec![], names.map(|name| (name, "")).to_vec()] {
             let config = config(&variables).ok().unwrap();
@@ -161,7 +181,7 @@ mod tests {
             assert_eq!(config.addr.to_string(), "0.0.0.0:8083");
             assert_eq!(config.grpc_addr.to_string(), "0.0.0.0:9083");
             assert_eq!(config.public_origin, "http://localhost:8083");
-            assert_eq!(config.key_file, None);
+            assert!(config.key_file.is_none() && config.mailer.is_none());
             assert_eq!(
                 config.allowed_origins,
                 [
@@ -222,6 +242,9 @@ mod tests {
         const { assert!(!Is::<crate::session::Session>::DEBUG) };
         const { assert!(!Is::<crate::pages::Credentials>::DEBUG) };
         const { assert!(!Is::<crate::accounts::links::Link>::DEBUG) };
+        const { assert!(!Is::<crate::link_pages::NewCredentials>::DEBUG) };
+        const { assert!(!Is::<crate::account_page::Change>::DEBUG) };
+        const { assert!(!Is::<Mailer>::DEBUG) };
     }
 
     #[test]
@@ -275,6 +298,11 @@ mod tests {
                 &["localhost", ".example.org", "example.org", "a; Secure"],
             ),
             ("AUTH_SIGNING_KEY", &["x", "AAAA"]),
+            (
+                "AUTH_SMTP_URL",
+                &["mailpit:1025", "http://mailpit", "smtps://mail.example.org"],
+            ),
+            ("AUTH_MAIL_FROM", &["nobody", "a@b@c"]),
             ("AUTH_SIGNING_KEY_PREVIOUS", &["x"]),
         ] {
             for value in values {

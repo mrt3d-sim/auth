@@ -1,0 +1,337 @@
+//! The page for one's own account: name, credentials and sessions. Everybody who can sign in may open it.
+
+use askama::Template;
+use axum::{
+    Form,
+    extract::{State, rejection::FormRejection},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+};
+use serde::Deserialize;
+
+use crate::{
+    App,
+    access::{self, Actor, Reason},
+    accounts::{self, users},
+    answer, cookies, hash,
+    i18n::{self, Lang},
+    icons, judged,
+    limit::Taken,
+    link_pages::problem_of,
+    mail::jakarta,
+    pages::{
+        Frame, HEAD_SCRIPT, Visitor, device, failed, internal, render, signed_in, throttled,
+        unavailable, user_agent,
+    },
+    session::{self, Listed, Which, sha256},
+    session_api::{Visit, address, start_page},
+};
+
+#[derive(Template)]
+#[template(path = "account.html")]
+struct Account<'a> {
+    frame: Frame,
+    user: &'a users::User,
+    display_name: &'a str,
+    sessions: &'a [Listed],
+    current: uuid::Uuid,
+    return_to: Option<&'a str>,
+    back: &'a str,
+    done: Option<&'a str>,
+    problem: Option<&'a str>,
+}
+
+/// The browser and the system of a session, as well as a `User-Agent` tells. Names of products need no translation.
+fn device_name(user_agent: Option<&str>) -> String {
+    let text = user_agent.unwrap_or_default();
+    let first = |names: &[(&str, &'static str)]| {
+        let found = names.iter().find(|(part, _)| text.contains(part));
+        found.map(|(_, name)| *name)
+    };
+    // In this order: Edge also says Chrome, and Chrome also says Safari.
+    let browser = first(&[
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("Firefox/", "Firefox"),
+        ("FxiOS/", "Firefox"),
+        ("CriOS/", "Chrome"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+    ]);
+    let system = first(&[
+        ("iPhone", "iPhone"),
+        ("iPad", "iPad"),
+        ("Android", "Android"),
+        ("Windows", "Windows"),
+        ("Mac OS X", "macOS"),
+        ("Linux", "Linux"),
+    ]);
+    let known: Vec<_> = [browser, system].into_iter().flatten().collect();
+    match known.is_empty() {
+        true => text.chars().take(40).collect(),
+        false => known.join(" · "),
+    }
+}
+
+/// `/account` with these parameters, and with where the person came from.
+fn here(visitor: &Visitor, parameters: &[(&str, Option<&str>)]) -> String {
+    let mut all = parameters.to_vec();
+    all.push(("return_to", visitor.return_to()));
+    address("/account", &all)
+}
+
+/// The person, or the way to become signed in and come back. `form`: what a refused form leaves in the address.
+async fn who(
+    app: &App,
+    visitor: &Visitor,
+    headers: &HeaderMap,
+    form: &[(&str, Option<&str>)],
+) -> Result<Box<Actor>, Response> {
+    let (path, parameters) = match Visit::of(app, headers).await {
+        None => return Err(unavailable(app, visitor)),
+        Some(Visit::SignedIn(actor, _)) => return Ok(actor),
+        Some(Visit::Renewable) => ("/v1/session/resume", form),
+        Some(Visit::SignedOut) => ("/sign-in", &[][..]),
+    };
+    let back = app.config.page(&here(visitor, parameters));
+    let to = address(path, &[("return_to", Some(&back))]);
+    Err(Redirect::to(&to).into_response())
+}
+
+async fn show(
+    app: &App,
+    visitor: &Visitor,
+    actor: &Actor,
+    status: StatusCode,
+    typed_name: Option<&str>,
+    problem: Option<&str>,
+) -> Response {
+    let read = async {
+        let mut db = app.pool.acquire().await?;
+        let id = actor.person.id;
+        let user = users::get(&mut db, actor, &id.to_string()).await?;
+        Ok((user, session::list(&mut *db, id).await?))
+    };
+    let Some(Ok((user, sessions))) = judged(read).await else {
+        return unavailable(app, visitor);
+    };
+    let start = start_page(app, &actor.person).as_str();
+    render(app, visitor, status, "account.title", |frame| Account {
+        // A refused form has another address, which a link cannot open.
+        frame: Frame {
+            other_lang: format!("/account{}", frame.other_lang),
+            ..frame
+        },
+        display_name: typed_name.unwrap_or(&user.person.display_name),
+        user: &user,
+        sessions: &sessions,
+        current: actor.session,
+        return_to: visitor.return_to(),
+        back: visitor.return_to().unwrap_or(start),
+        done: visitor.done,
+        problem,
+    })
+}
+
+pub async fn page(State(app): State<App>, visitor: Visitor, headers: HeaderMap) -> Response {
+    let actor = match who(&app, &visitor, &headers, &[]).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    let typed = visitor.name.as_deref();
+    show(
+        &app,
+        &visitor,
+        &actor,
+        StatusCode::OK,
+        typed,
+        visitor.problem,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Rename {
+    display_name: String,
+    return_to: Option<String>,
+}
+
+pub async fn rename(
+    State(app): State<App>,
+    mut visitor: Visitor,
+    headers: HeaderMap,
+    form: Result<Form<Rename>, FormRejection>,
+) -> Response {
+    let sent = match form {
+        Ok(Form(sent)) => sent,
+        Err(error) => return failed(&app, &visitor, error.status(), "bad_form"),
+    };
+    visitor.return_to = sent.return_to.and_then(|text| app.config.return_to(&text));
+    let name = sent.display_name;
+    let again = [("problem", Some("renewed")), ("name", Some(&*name))];
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    let rename = async {
+        let mut change = access::Change::begin(&app.pool, actor.session).await?;
+        let id = actor.person.id.to_string();
+        users::update(&mut change, &id, &name, None).await?;
+        change.commit().await
+    };
+    match judged(rename).await {
+        Some(Ok(())) => Redirect::to(&here(&visitor, &[("done", Some("name"))])).into_response(),
+        Some(Err(Reason::InvalidDisplayName)) => {
+            let status = StatusCode::UNPROCESSABLE_ENTITY;
+            show(&app, &visitor, &actor, status, Some(&name), Some("name")).await
+        }
+        // The session ended in this moment; the page finds out.
+        Some(Err(_)) => Redirect::to(&here(&visitor, &[])).into_response(),
+        None => unavailable(&app, &visitor),
+    }
+}
+
+/// Not `Debug`: it has both passwords.
+#[derive(Deserialize)]
+pub struct Change {
+    current: String,
+    password: String,
+    again: String,
+    return_to: Option<String>,
+}
+
+pub async fn change(
+    State(app): State<App>,
+    mut visitor: Visitor,
+    headers: HeaderMap,
+    form: Result<Form<Change>, FormRejection>,
+) -> Response {
+    let sent = match form {
+        Ok(Form(sent)) => sent,
+        Err(error) => return failed(&app, &visitor, error.status(), "bad_form"),
+    };
+    visitor.return_to = sent.return_to.and_then(|text| app.config.return_to(&text));
+    let again = [("problem", Some("renewed"))];
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    let refuse =
+        async |status, problem| show(&app, &visitor, &actor, status, None, Some(problem)).await;
+    if let Some(problem) = problem_of(&sent.password, &sent.again) {
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, problem).await;
+    }
+    let id = actor.person.id;
+    let stored =
+        sqlx::query_scalar("SELECT credential_hash FROM auth.users WHERE id = $1").bind(id);
+    let Some(stored): Option<Option<String>> = answer(stored.fetch_one(&app.pool)).await else {
+        return unavailable(&app, &visitor);
+    };
+    // The same allowance as on the sign-in page: an open session is no way to guess faster.
+    let login = &actor.person.login;
+    let sent_device = cookies::read(&headers, cookies::device_name(&app.config));
+    let right_device = stored.as_deref().map(device);
+    let known_device =
+        right_device.is_some() && right_device.as_deref().map(sha256) == sent_device.map(sha256);
+    let user = id.to_string();
+    if let Taken::No { first } = app.limiter.take(login, known_device) {
+        tracing::warn!(user, outcome = "limit", "change of credentials refused");
+        if first && answer(throttled(&app, Some(&user))).await.is_none() {
+            return unavailable(&app, &visitor);
+        }
+        return refuse(StatusCode::TOO_MANY_REQUESTS, "limit").await;
+    }
+    if !hash::verify(sent.current, stored.clone()).await {
+        tracing::warn!(
+            user,
+            outcome = "credentials",
+            "change of credentials refused"
+        );
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "current").await;
+    }
+    app.limiter.give_back(login, known_device);
+    let hash = match hash::create(sent.password).await {
+        Ok(hash) => hash,
+        Err(error) => {
+            tracing::error!(error, "cannot hash");
+            return internal(&app, &visitor);
+        }
+    };
+    let old = stored.unwrap_or_default();
+    let agent = user_agent(&headers);
+    let changed = accounts::change_credentials(&app.pool, actor.session, &old, &hash, agent);
+    match judged(changed).await {
+        Some(Ok(Some(session))) => {
+            let to = here(&visitor, &[("done", Some("credentials"))]);
+            signed_in(&app, &visitor, &session, &hash, Some(&to))
+        }
+        Some(_) => Redirect::to(&here(&visitor, &[])).into_response(),
+        None => unavailable(&app, &visitor),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Back {
+    return_to: Option<String>,
+}
+
+/// Every session but the one of this browser.
+pub async fn end_others(
+    State(app): State<App>,
+    mut visitor: Visitor,
+    headers: HeaderMap,
+    form: Result<Form<Back>, FormRejection>,
+) -> Response {
+    let return_to = form.ok().and_then(|Form(form)| form.return_to);
+    visitor.return_to = return_to.and_then(|text| app.config.return_to(&text));
+    let again = [("problem", Some("renewed"))];
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    let end = async {
+        let mut change = access::Change::begin(&app.pool, actor.session).await?;
+        let others = Which::AllBut(actor.session);
+        users::end_sessions(&mut change, actor.person.id, others).await?;
+        change.commit().await
+    };
+    match judged(end).await {
+        Some(Ok(())) => {
+            Redirect::to(&here(&visitor, &[("done", Some("sessions"))])).into_response()
+        }
+        Some(Err(_)) => Redirect::to(&here(&visitor, &[])).into_response(),
+        None => unavailable(&app, &visitor),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devices_have_short_names() {
+        const MAC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko)";
+        for (agent, name) in [
+            (
+                format!("{MAC} Chrome/143.0.0.0 Safari/537.36"),
+                "Chrome · macOS",
+            ),
+            (
+                format!("{MAC} Chrome/143.0.0.0 Safari/537.36 Edg/143.0"),
+                "Edge · macOS",
+            ),
+            (
+                format!("{MAC} Version/27.0 Safari/605.1.15"),
+                "Safari · macOS",
+            ),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0".into(),
+                "Firefox · Linux",
+            ),
+            ("curl/8.7.1".into(), "curl/8.7.1"),
+        ] {
+            assert_eq!(device_name(Some(&agent)), name);
+        }
+        assert_eq!(device_name(None), "");
+    }
+}

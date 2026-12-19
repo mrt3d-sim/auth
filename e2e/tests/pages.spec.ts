@@ -1,13 +1,36 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { DISCLAIMER_EN, DISCLAIMER_ID, type Stack, expect, fillSignIn, test } from '../auth.ts';
+import { DISCLAIMER_EN, DISCLAIMER_ID, type Stack, expect, fillNew, fillSignIn, newLink, test } from '../auth.ts';
 
 /** Every page, and every state that only a problem shows. */
 async function everyPage(page: Page, stack: Stack, look: (name: string) => Promise<void>): Promise<void> {
-  for (const path of ['/sign-in', '/sign-in?problem=ended', '/signed-out', '/nope']) {
+  const paths = ['/sign-in', '/sign-in?problem=ended', '/signed-out', '/nope', '/forgot', '/forgot?done=sent'];
+  for (const path of paths) {
     await page.goto(path);
     await look(path);
   }
+  for (const kind of ['invitations', 'setup'] as const) {
+    const link = newLink(stack, kind, kind === 'setup' ? 'owner' : 'nia');
+    await page.goto(link);
+    await look(kind);
+    await page.locator('#again').evaluate((field) => field.removeAttribute('required'));
+    if (kind === 'invitations') await page.locator('#display_name').fill('Nia');
+    await page.locator('#password').fill('long enough for the rule');
+    await page.locator('form .btn').click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await look(`${kind} refused`);
+    stack.sql(`UPDATE auth.${kind === 'setup' ? 'setup_links' : kind} SET revoked_at = now()`);
+    await page.goto(link);
+    await look(`${kind} revoked`);
+  }
+  await page.goto(newLink(stack, 'setup', 'operator'));
+  await fillNew(page, 'long enough for the rule');
+  await page.waitForURL(`${stack.app}/`);
+  for (const path of ['/account', '/account?done=name', '/account?problem=renewed']) {
+    await page.goto(path);
+    await look('account');
+  }
+  await page.context().clearCookies({ name: 'mrt3d_access' });
   await page.goto('/sign-in');
   for (let tries = 0; tries < 6; tries++) {
     await fillSignIn(page, 'owner', 'not the right one');
@@ -43,7 +66,8 @@ for (const lang of ['id', 'en'] as const) {
           onTop: element.contains(top),
           fits: text !== undefined && text.height < 32 && text.right <= innerWidth,
           tooWide: document.documentElement.scrollWidth - innerWidth,
-          tooHigh: document.documentElement.scrollHeight - innerHeight,
+          // Two pages with many fields may scroll; everything else has to fit.
+          tooHigh: /^\/(account|invitations)/.test(location.pathname) ? 0 : document.documentElement.scrollHeight - innerHeight,
         };
       });
       expect(found, name).toEqual({ bottom: 0, height: 32, onTop: true, fits: true, tooWide: 0, tooHigh: 0 });

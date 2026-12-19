@@ -16,10 +16,14 @@ use tokio::time::timeout;
 use tonic::{Status, service::Routes};
 
 use crate::{
-    assets,
+    access::{Reason, Refusal},
+    account_page, assets,
     config::Config,
     keys::Keys,
     limit::Limiter,
+    link_pages::{
+        INVITATION, SETUP, accept, forgot, forgot_page, invitation_page, set_up, setup_page,
+    },
     log, pages,
     proto::{
         access_service_server::AccessServiceServer, audit_service_server::AuditServiceServer,
@@ -105,6 +109,13 @@ pub fn router(app: App) -> Router {
         .route("/assets/{name}", get(assets::asset))
         .route("/sign-in", get(pages::sign_in_page).post(pages::sign_in))
         .route("/signed-out", get(pages::signed_out))
+        .route(INVITATION, get(invitation_page).post(accept))
+        .route(SETUP, get(setup_page).post(set_up))
+        .route("/forgot", get(forgot_page).post(forgot))
+        .route("/account", get(account_page::page))
+        .route("/account/name", post(account_page::rename))
+        .route("/account/credentials", post(account_page::change))
+        .route("/account/sessions", post(account_page::end_others))
         .route("/v1/session/resume", get(session_api::resume))
         .route("/v1/session/sign-out", post(session_api::sign_out))
         .merge(for_scripts)
@@ -182,4 +193,18 @@ pub async fn answer<T>(query: impl Future<Output = Result<T, sqlx::Error>>) -> O
     };
     tracing::error!(error, "the database does not answer");
     None
+}
+
+/// The same for work that a rule may refuse.
+pub async fn judged<T>(
+    work: impl Future<Output = Result<T, Refusal>>,
+) -> Option<Result<T, Reason>> {
+    answer(async {
+        match work.await {
+            Ok(value) => Ok(Ok(value)),
+            Err(Refusal::Rule(reason)) => Ok(Err(reason)),
+            Err(Refusal::Database(error)) => Err(error),
+        }
+    })
+    .await
 }

@@ -332,7 +332,13 @@ async fn language_and_return_address_survive_without_scripts() {
         answer.set_cookies(),
         ["lang=en; Path=/; SameSite=Lax; Max-Age=31536000"]
     );
-    assert!(answer.text.contains(r#"<html lang="en""#) && answer.text.contains(FIELD));
+    // Decision 144: the app gets the language back that was chosen here, with or without a link inside its page.
+    const CHOSEN: &str = r#"value="http://localhost:5174/?a=b&#38;c=d&#38;lang=en""#;
+    assert!(answer.text.contains(r#"<html lang="en""#) && answer.text.contains(CHOSEN));
+    let page = browser.get("/sign-in?theme=dark&lang=id&return_to=http%3A%2F%2Flocalhost%3A5174%2F%3Flang%3Den%23part").await;
+    let both = r#"value="http://localhost:5174/?theme=dark&#38;lang=id#part""#;
+    assert!(page.text.contains(both), "{}", page.text);
+    browser.get("/sign-in?lang=en").await;
     assert!(answer.text.contains("<title>Sign in · MRT3D Sim</title>"));
     // The cookie holds; nonsense changes nothing.
     let answer = browser.get("/sign-in?lang=fr").await;

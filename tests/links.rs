@@ -1,0 +1,546 @@
+//! Invitations, set-up links and the forgotten credentials: the pages behind a link, the message that carries it, and
+//! what a link can never do.
+
+mod common;
+
+use std::{
+    env,
+    io::{Read, Write},
+    net::TcpStream,
+    time::{Duration, Instant},
+};
+
+use auth::{
+    App, accounts,
+    proto::{
+        CreateInvitationRequest, CreateInvitationResponse, CreateSetupLinkRequest,
+        RevokeInvitationRequest, SetupLink, invitation_service_client::InvitationServiceClient,
+        user_service_client::UserServiceClient,
+    },
+};
+use common::{Answer, Browser, Log, RIGHT, TestDb, app, required, router_with, run, texts};
+use serde_json::Value;
+use sqlx::PgPool;
+use tonic::Request;
+
+/// Chosen on a page. The text "hunter2" must not reach the log.
+const NEW: &str = "another hunter2 sentence";
+
+/// The address of a page of this service, as the test browser wants it.
+fn path(url: &str) -> &str {
+    url.strip_prefix(common::ORIGIN)
+        .unwrap_or_else(|| panic!("{url}"))
+}
+
+async fn request<T>(app: &App, login: &str, message: T) -> Request<T> {
+    let (person, session, ends) = accounts::for_token(&app.pool, login).await.unwrap();
+    let token = app.keys.sign(&person, session, ends).unwrap();
+    let mut request = Request::new(message);
+    let value = format!("Bearer {token}").parse().unwrap();
+    request.metadata_mut().insert("authorization", value);
+    request
+}
+
+async fn invite(app: &App, email: &str, login: &str) -> CreateInvitationResponse {
+    let message = CreateInvitationRequest {
+        email: email.into(),
+        login: login.into(),
+        role_codes: vec!["editor".into()],
+    };
+    let request = request(app, "olga", message).await;
+    let mut client = InvitationServiceClient::new(auth::grpc(app.clone()));
+    client
+        .create_invitation(request)
+        .await
+        .unwrap()
+        .into_inner()
+}
+
+async fn id_of(pool: &PgPool, login: &str) -> String {
+    let sql = format!("SELECT id::text FROM auth.users WHERE login = '{login}'");
+    texts(pool, &sql).await.remove(0)
+}
+
+async fn setup_link(app: &App, login: &str) -> SetupLink {
+    let user_id = id_of(&app.pool, login).await;
+    let request = request(app, "olga", CreateSetupLinkRequest { user_id }).await;
+    let mut client = UserServiceClient::new(auth::grpc(app.clone()));
+    client
+        .create_setup_link(request)
+        .await
+        .unwrap()
+        .into_inner()
+        .setup_link
+        .unwrap()
+}
+
+async fn choose(browser: &mut Browser, path: &str, password: &str) -> Answer {
+    let fields = [
+        ("display_name", "Nia N."),
+        ("password", password),
+        ("again", password),
+    ];
+    browser.post(path, &fields).await
+}
+
+async fn start(test: &str) -> Option<(TestDb, PgPool, App)> {
+    let (db, pool) = TestDb::with_accounts(&format!("links_{test}")).await?;
+    let app = app(&pool, &[]);
+    Some((db, pool, app))
+}
+
+#[tokio::test]
+async fn an_invitation_makes_one_account_and_signs_it_in() {
+    let Some((db, pool, app)) = start("invitation").await else {
+        return;
+    };
+    let (log, _guard) = Log::start();
+    let invited = invite(&app, "nia@example.org", "nia").await;
+    assert!(!invited.email_sent, "there is no mail server");
+    let link = path(&invited.accept_url).to_owned();
+    let code = link.strip_prefix("/invitations/").unwrap();
+    let mut browser = Browser::new(&auth::router(app.clone()));
+
+    let page = browser.get(&link).await;
+    assert_eq!(
+        (page.status, page.header("cache-control")),
+        (200, "no-store")
+    );
+    assert!(page.text.contains("nia@example.org") && page.text.contains(r#"value="nia""#));
+    // A page that is only opened, also by a program that reads mail, uses nothing up.
+    assert_eq!(browser.get(&link).await.status, 200);
+
+    // A refused form comes back with the name and without the credentials; the link still works.
+    for (name, first, second, text) in [
+        (
+            "Nia",
+            "short hunter2",
+            "short hunter2",
+            "harus 15 sampai 256",
+        ),
+        ("Nia", NEW, RIGHT, "tidak sama"),
+        (" ", NEW, NEW, "Nama tampilan harus"),
+    ] {
+        let fields = [
+            ("display_name", name),
+            ("password", first),
+            ("again", second),
+        ];
+        let page = browser.post(&link, &fields).await;
+        assert_eq!(page.status, 422);
+        assert!(
+            page.text.contains(text) && !page.text.contains("hunter2"),
+            "{}",
+            page.text
+        );
+        assert!(page.text.contains(&format!(r#"value="{name}""#)));
+    }
+    assert_eq!(
+        texts(&pool, "SELECT login FROM auth.users WHERE login = 'nia'")
+            .await
+            .len(),
+        0
+    );
+
+    let answer = choose(&mut browser, &link, NEW).await;
+    assert_eq!(
+        answer.location(),
+        "http://localhost:8082/admin",
+        "the page of an editor"
+    );
+    let session = browser.get("/v1/session").await.json();
+    assert_eq!(session["user"]["display_name"], "Nia N.");
+    assert_eq!(session["user"]["admin_url"], "http://localhost:8082/admin");
+    assert_eq!(
+        texts(
+            &pool,
+            "SELECT method || ' ' || (SELECT login FROM auth.users WHERE id = user_id)
+                        FROM auth.sessions WHERE method <> 'command_line'"
+        )
+        .await,
+        ["link nia"]
+    );
+    let actions = "SELECT string_agg(action, ' ' ORDER BY id) FROM auth.audit_log WHERE id >=
+        (SELECT id FROM auth.audit_log WHERE action = 'invitation.created')";
+    let expected = "invitation.created user.created invitation.accepted session.signed_in";
+    assert_eq!(texts(&pool, actions).await, [expected]);
+    assert_eq!(browser.sign_in("nia", NEW).await.status, 303);
+
+    // The second time, also for another browser.
+    let mut other = Browser::new(&browser.app);
+    for answer in [
+        other.get(&link).await,
+        choose(&mut other, &link, RIGHT).await,
+    ] {
+        assert_eq!(answer.status, 410);
+        assert!(
+            answer.text.contains("Tautan sudah dipakai"),
+            "{}",
+            answer.text
+        );
+    }
+    assert_eq!(other.get("/invitations/0000").await.status, 404);
+    assert_eq!(
+        choose(&mut other, "/invitations/0000", NEW).await.status,
+        404
+    );
+
+    // Neither the code nor the address is written down: not in the log, not in the database.
+    let lines = serde_json::to_string(&log.take()).unwrap();
+    assert!(
+        lines.contains("/invitations/{code}") && !lines.contains(code),
+        "{lines}"
+    );
+    assert!(!lines.contains("nia@example.org"));
+    let rows = texts(
+        &pool,
+        "SELECT detail::text || coalesce(target_id, '') FROM auth.audit_log",
+    )
+    .await;
+    assert!(!rows.concat().contains("@") && !rows.concat().contains(code));
+    let stored = texts(
+        &pool,
+        "SELECT encode(code_hash, 'hex') FROM auth.invitations",
+    )
+    .await;
+    assert_ne!(stored, [code]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn each_end_of_a_link_has_its_own_sentence() {
+    let Some((db, pool, app)) = start("ends").await else {
+        return;
+    };
+    let mut browser = Browser::new(&auth::router(app.clone()));
+    let first = invite(&app, "nia@example.org", "nia").await;
+    let link = path(&first.accept_url);
+
+    run(
+        &pool,
+        "UPDATE auth.invitations SET created_at = now() - interval '73 hours',
+                       expires_at = now() - interval '1 hour'",
+    )
+    .await
+    .unwrap();
+    assert!(
+        browser
+            .get(link)
+            .await
+            .text
+            .contains("Tautan sudah kedaluwarsa")
+    );
+    assert_eq!(choose(&mut browser, link, NEW).await.status, 410);
+
+    let second = invite(&app, "nia@example.org", "nia").await;
+    let message = RevokeInvitationRequest {
+        invitation_id: second.invitation.unwrap().id,
+    };
+    let request = request(&app, "olga", message).await;
+    let mut client = InvitationServiceClient::new(auth::grpc(app.clone()));
+    client.revoke_invitation(request).await.unwrap();
+    let link = path(&second.accept_url);
+    let page = browser.get(&format!("{link}?lang=en")).await;
+    assert!(page.status == 410 && page.text.contains("This link is no longer valid"));
+    assert_eq!(choose(&mut browser, link, NEW).await.status, 410);
+
+    // Somebody else has the username by now: the link stays open, but it cannot make a second account.
+    let third = invite(&app, "nia@example.org", "nia").await;
+    common::add(&pool, "nia", &["operator"]).await.unwrap();
+    let page = choose(&mut browser, path(&third.accept_url), NEW).await;
+    assert!(
+        page.status == 410 && page.text.contains("cannot be used"),
+        "{}",
+        page.text
+    );
+
+    // A newer set-up link ends the one before, and a disabled account has none.
+    let old = setup_link(&app, "edi").await;
+    let new = setup_link(&app, "edi").await;
+    let page = browser.get(path(&old.url)).await;
+    assert!(page.status == 410 && page.text.contains("no longer valid"));
+    assert_eq!(browser.get(path(&new.url)).await.status, 200);
+    run(
+        &pool,
+        "UPDATE auth.users SET status = 'disabled' WHERE login = 'edi'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(browser.get(path(&new.url)).await.status, 410);
+    assert_eq!(choose(&mut browser, path(&new.url), NEW).await.status, 410);
+    assert_eq!(browser.sign_in("edi", NEW).await.status, 401);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_set_up_link_replaces_the_credentials_and_ends_every_older_session() {
+    let Some((db, pool, app)) = start("setup").await else {
+        return;
+    };
+    let mut before = Browser::new(&auth::router(app.clone()));
+    before.sign_in("edi", RIGHT).await;
+    let version = "SELECT security_version::text FROM auth.users WHERE login = 'edi'";
+    let old_version: i64 = texts(&pool, version).await[0].parse().unwrap();
+    let link = setup_link(&app, "edi").await;
+    let link = path(&link.url);
+
+    let mut browser = Browser::new(&before.app);
+    let page = browser.get(link).await.text;
+    assert!(page.contains(r#"value="edi""#) && !page.contains("display_name"));
+    assert_eq!(choose(&mut browser, link, NEW).await.status, 303);
+    assert_eq!(browser.state().await, "signed_in");
+    assert_eq!(
+        (before.state().await, before.refresh().await),
+        ("signed_out".into(), 401)
+    );
+    assert_eq!(before.sign_in("edi", RIGHT).await.status, 401);
+    let new_version: i64 = texts(&pool, version).await[0].parse().unwrap();
+    assert_eq!(new_version, old_version + 1);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn one_of_many_wins_a_link() {
+    let Some((db, pool, app)) = start("race").await else {
+        return;
+    };
+    let invited = invite(&app, "nia@example.org", "nia").await;
+    let link = setup_link(&app, "edi").await;
+    let router = auth::router(app.clone());
+    for url in [&invited.accept_url, &link.url] {
+        let tries: Vec<_> = (0..4)
+            .map(|_| {
+                let (mut browser, url) = (Browser::new(&router), path(url).to_owned());
+                tokio::spawn(async move { choose(&mut browser, &url, NEW).await.status })
+            })
+            .collect();
+        let mut answers = Vec::new();
+        for one in tries {
+            answers.push(one.await.unwrap());
+        }
+        answers.sort();
+        assert_eq!(answers, [303, 410, 410, 410]);
+    }
+    let sessions = "SELECT id::text FROM auth.sessions WHERE method = 'link'";
+    assert_eq!(texts(&pool, sessions).await.len(), 2);
+    db.drop().await;
+}
+
+/// Mailpit, or `None` (skip) without one, unless `AUTH_REQUIRE_INFRA=1`.
+fn mail_server() -> Option<(String, String)> {
+    let both = env::var("AUTH_TEST_SMTP_URL")
+        .ok()
+        .zip(env::var("AUTH_TEST_MAILPIT_URL").ok());
+    if both.is_none() {
+        assert!(!required("AUTH_REQUIRE_INFRA"), "AUTH_TEST_SMTP_URL unset");
+        eprintln!("skipped: AUTH_TEST_SMTP_URL or AUTH_TEST_MAILPIT_URL is not set");
+    }
+    both
+}
+
+fn mailpit(url: &str, path: &str) -> Value {
+    let host = url.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(host).unwrap();
+    write!(stream, "GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+/// The messages to this address, the newest first, once there are `count`.
+async fn messages(url: &str, email: &str, count: usize) -> Vec<Value> {
+    let search = format!("/api/v1/search?query=to:{email}");
+    let start = Instant::now();
+    loop {
+        let found = mailpit(url, &search)["messages"]
+            .as_array()
+            .unwrap()
+            .clone();
+        if found.len() >= count || start.elapsed() > Duration::from_secs(5) {
+            assert_eq!(found.len(), count, "{found:?}");
+            let read = |message: &Value| {
+                let id = message["ID"].as_str().unwrap();
+                mailpit(url, &format!("/api/v1/message/{id}"))
+            };
+            return found.iter().map(read).collect();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// An address that no other run of the tests used.
+fn fresh(name: &str) -> String {
+    format!("{name}-{}@example.org", uuid::Uuid::new_v4().simple())
+}
+
+#[tokio::test]
+async fn links_travel_by_mail() {
+    let Some((smtp, mailpit)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = start("mail").await else {
+        return;
+    };
+    let app = app(
+        &pool,
+        &[
+            ("AUTH_SMTP_URL", &smtp),
+            ("AUTH_MAIL_FROM", "MRT3D Sim <sim@example.org>"),
+        ],
+    );
+    let nia = fresh("nia");
+    let invited = invite(&app, &nia, "nia").await;
+    assert!(invited.email_sent);
+    let message = messages(&mailpit, &nia, 1).await.remove(0);
+    assert_eq!(message["From"]["Address"], "sim@example.org");
+    assert_eq!(
+        message["Subject"],
+        "Undangan ke MRT3D Sim / Invitation to MRT3D Sim"
+    );
+    let text = message["Text"].as_str().unwrap();
+    assert!(
+        text.contains(&invited.accept_url) && text.contains("not an official"),
+        "{text}"
+    );
+    assert_eq!(message["HTML"], "");
+
+    // A set-up link goes to the address of the account, if it has one.
+    assert!(!setup_link(&app, "edi").await.email_sent);
+    let edi = fresh("edi");
+    run(
+        &pool,
+        &format!("UPDATE auth.users SET email = '{edi}' WHERE login = 'edi'"),
+    )
+    .await
+    .unwrap();
+    let link = setup_link(&app, "edi").await;
+    assert!(link.email_sent);
+    let message = messages(&mailpit, &edi, 1).await.remove(0);
+    assert!(message["Text"].as_str().unwrap().contains(&link.url));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_mail_server_in_trouble_fails_no_call() {
+    let Some((db, pool, _)) = start("no_mail").await else {
+        return;
+    };
+    // One that refuses, and one that takes the connection and never says a word.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    for (address, login) in [(closed, "nia"), (silent.local_addr().unwrap(), "nuri")] {
+        let (log, _guard) = Log::start();
+        let app = app(&pool, &[("AUTH_SMTP_URL", &format!("smtp://{address}"))]);
+        let start = Instant::now();
+        let invited = invite(&app, &format!("{login}@example.org"), login).await;
+        assert!(!invited.email_sent && start.elapsed() < Duration::from_secs(2));
+        let mut browser = Browser::new(&auth::router(app));
+        assert_eq!(browser.get(path(&invited.accept_url)).await.status, 200);
+        let lines = serde_json::to_string(&log.take()).unwrap();
+        assert!(
+            lines.contains("a message was not sent") && !lines.contains("@example"),
+            "{lines}"
+        );
+    }
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_forgotten_account_gets_a_link_and_nobody_learns_whether_it_exists() {
+    let Some((smtp, mailpit)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = start("forgot").await else {
+        return;
+    };
+    let edi = fresh("edi");
+    run(
+        &pool,
+        &format!("UPDATE auth.users SET email = '{edi}' WHERE login = 'edi'"),
+    )
+    .await
+    .unwrap();
+    let mut browser = Browser::new(&router_with(&pool, &[("AUTH_SMTP_URL", &smtp)]));
+    let page = browser
+        .get("/forgot?return_to=http://localhost:5174/")
+        .await
+        .text;
+    assert!(
+        page.contains(r#"action="/forgot""#) && page.contains(r#"value="http://localhost:5174/""#)
+    );
+    let page = browser
+        .get("/sign-in?return_to=http://localhost:5174/")
+        .await
+        .text;
+    assert!(
+        page.contains(r#"href="/forgot?return_to=http%3A%2F%2Flocalhost%3A5174%2F""#),
+        "{page}"
+    );
+
+    // `otto` has no address, `nobody` no account.
+    let (log, _guard) = Log::start();
+    for name in [" EDI ", &edi, "otto", "nobody", "a\0b"] {
+        let answer = browser.post("/forgot", &[("login", name)]).await;
+        assert_eq!(
+            (answer.location(), answer.set_cookies().len()),
+            ("/forgot?done=sent", 0)
+        );
+    }
+    let page = browser.get("/forgot?done=sent").await.text;
+    assert!(page.contains("Jika akun itu ada") && !page.contains("<form method"));
+    let found = messages(&mailpit, &edi, 2).await;
+    let lines = serde_json::to_string(&log.take()).unwrap();
+    assert!(
+        !lines.contains("example.org") && !lines.contains("nobody"),
+        "{lines}"
+    );
+
+    // The newest link works, for an hour; the one before is no longer valid.
+    let links: Vec<_> = found
+        .iter()
+        .map(|message| {
+            let text = message["Text"].as_str().unwrap();
+            let start = text.find("/setup/").unwrap();
+            text[start..].split_whitespace().next().unwrap().to_owned()
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for link in &links {
+        answers.push(browser.get(link).await.status);
+    }
+    answers.sort();
+    assert_eq!(answers, [200, 410]);
+    let hours = "SELECT (extract(epoch FROM expires_at - created_at) / 3600)::int::text FROM auth.setup_links";
+    assert_eq!(texts(&pool, hours).await, ["1", "1"]);
+
+    // Three links for one name, known or not, and then a break.
+    for name in ["edi", "nobody"] {
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            answers.push(browser.post("/forgot", &[("login", name)]).await.status);
+        }
+        assert_eq!(answers, [303, 303, 429], "{name}");
+    }
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn without_a_mail_server_the_page_names_an_owner() {
+    let Some((db, pool, app)) = start("off").await else {
+        return;
+    };
+    let mut browser = Browser::new(&auth::router(app));
+    let page = browser.get("/forgot").await.text;
+    assert!(page.contains("pemilik (owner)") && !page.contains("<form method"));
+    let answer = browser.post("/forgot", &[("login", "edi")]).await;
+    assert!(answer.status == 200 && answer.text.contains("pemilik (owner)"));
+    assert!(
+        texts(&pool, "SELECT id::text FROM auth.setup_links")
+            .await
+            .is_empty()
+    );
+    db.drop().await;
+}

@@ -1,6 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import { type IncomingMessage, type Server, createServer } from 'node:http';
 import { type Page, test as base, expect } from '@playwright/test';
-import { DATABASE, NETWORK, TEMPLATE, docker, dsn } from './docker.ts';
+import { DATABASE, MAIL, NETWORK, TEMPLATE, docker, dsn } from './docker.ts';
 
 export { expect };
 
@@ -61,6 +62,7 @@ export const test = base.extend<{ stack: Stack }>({
       `AUTH_ALLOWED_ORIGINS=${app}`,
       `AUTH_ADMIN_URL=${app}/admin`,
       `AUTH_HOME_URL=${app}/`,
+      `AUTH_SMTP_URL=smtp://${MAIL}:1025`,
     ].flatMap((variable) => ['-e', variable]);
     const publish = ['-p', `127.0.0.1:${port}:8083`];
     docker(['run', '-d', '--name', name, '--label', NETWORK, '--network', NETWORK, ...publish, ...env, 'auth']);
@@ -85,9 +87,32 @@ export const test = base.extend<{ stack: Stack }>({
   baseURL: async ({ stack }, use) => use(stack.auth),
 });
 
+/** An open link, as a call of the admin makes it. Returns its path. */
+export function newLink(stack: Stack, kind: 'invitations' | 'setup', login: string): string {
+  const code = randomBytes(32).toString('hex');
+  const hash = `sha256('${code}')`;
+  const end = "now() + interval '72 hours'";
+  stack.sql(
+    kind === 'setup'
+      ? `INSERT INTO auth.setup_links (code_hash, user_id, expires_at)
+         SELECT ${hash}, id, ${end} FROM auth.users WHERE login = '${login}'`
+      : `WITH i AS (INSERT INTO auth.invitations (code_hash, email, login, expires_at)
+                    VALUES (${hash}, '${login}@example.org', '${login}', ${end}) RETURNING id)
+         INSERT INTO auth.invitation_roles SELECT id, 'operator' FROM i`,
+  );
+  return `/${kind}/${code}`;
+}
+
 /** The claims of a token, not verified. */
 export const decodeJwt = (token: string): { perms: string[] } =>
   JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { perms: string[] };
+
+/** The same new credentials in both fields of a form. */
+export async function fillNew(page: Page, password: string): Promise<void> {
+  await page.locator('#password').fill(password);
+  await page.locator('#again').fill(password);
+  await page.keyboard.press('Enter');
+}
 
 export async function fillSignIn(page: Page, login: string, password = process.env['AUTH_E2E_INPUT'] ?? ''): Promise<void> {
   await page.locator('#login').fill(login);

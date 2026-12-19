@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="card">
+  <h1>{{ i18n::tr(format!("{}.title", self.kind)) }}</h1>
+  <p class="muted">{{ i18n::tr(format!("{}.intro", self.kind)) }}</p>
+  {% include "problem.html" %}
+  <form method="post">
+    {% if let Some(email) = email %}
+    <p class="fact"><span>{{ i18n::tr("invitation.email") }}</span> <b>{{ email }}</b></p>
+    {% endif %}
+    {# A field and not only text, so that a password manager stores the right name. #}
+    <label for="login">{{ i18n::tr("sign_in.login") }}</label>
+    <input class="input" id="login" value="{{ login }}" autocomplete="username" readonly>
+    {% if email.is_some() %}
+    <label for="display_name">{{ i18n::tr("invitation.name") }}</label>
+    <input class="input" id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="80" required{% if problem.is_some() %} aria-describedby="problem"{% endif %}>
+    {% endif %}
+    {% include "new_credentials.html" %}
+    <button class="btn btn-primary">{{ i18n::tr(format!("{}.submit", self.kind)) }}</button>
+  </form>
+  {% if email.is_none() %}<p class="muted foot">{{ i18n::tr("setup.note") }}</p>{% endif %}
+</div>
+{% endblock %}

@@ -3,6 +3,9 @@ import { execFileSync } from 'node:child_process';
 /** Names of this run only, so nothing else on the machine is touched. */
 export const NETWORK = 'auth-e2e';
 export const DATABASE = 'auth-e2e-db';
+export const MAIL = 'auth-e2e-mail';
+/** Where the tests read the messages. */
+export const MAILPIT = 'http://localhost:4480';
 /** The database that every test gets a copy of, with one account per role. */
 export const TEMPLATE = 'template_auth';
 

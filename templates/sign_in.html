@@ -3,12 +3,7 @@
 <div class="card">
   <h1>{{ i18n::tr("sign_in.title") }}</h1>
   <p class="muted">{{ i18n::tr("sign_in.intro") }}</p>
-  {% if let Some(problem) = problem %}
-  <div class="notice" data-tone="crit" role="alert" id="problem">
-    {{ icons::icon("alert", 18) }}
-    <p>{{ i18n::tr(format!("problem.{problem}")) }}</p>
-  </div>
-  {% endif %}
+  {% include "problem.html" %}
   <form method="post" action="/sign-in">
     {% if let Some(return_to) = return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
     <label for="login">{{ i18n::tr("sign_in.login") }}</label>
@@ -25,6 +20,7 @@
     >
     <button class="btn btn-primary">{{ i18n::tr("sign_in.submit") }}</button>
   </form>
-  <p class="muted foot">{{ i18n::tr("sign_in.accounts") }}</p>
+  <p class="foot"><a href="{{ forgot }}">{{ i18n::tr("sign_in.forgot") }}</a></p>
+  <p class="muted note">{{ i18n::tr("sign_in.accounts") }}</p>
 </div>
 {% endblock %}

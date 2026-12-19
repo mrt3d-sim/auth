@@ -453,6 +453,44 @@ form .btn {
   margin-top: var(--space-2);
 }
 
+/* The help below a field belongs to it. */
+.input:has(+ .hint) {
+  margin-bottom: var(--space-1);
+}
+
+.hint {
+  margin-bottom: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.input[readonly] {
+  color: var(--text-muted);
+  background: var(--surface-2);
+}
+
+.fact {
+  margin-bottom: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.fact > :first-child {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.fact b {
+  font-weight: 600;
+}
+
+a:not(.btn, .header-control, .skip-link) {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -468,6 +506,60 @@ form .btn {
   line-height: 18px;
 }
 
+.note {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+/* ---------- account: one card with three parts ---------- */
+.wide {
+  max-width: 560px;
+}
+
+section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: var(--hairline) solid var(--grid);
+}
+
+h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-md);
+  line-height: 24px;
+  font-weight: 650;
+}
+
+section form {
+  justify-items: start;
+  margin-top: var(--space-4);
+}
+
+.sessions {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sessions .muted {
+  font-size: var(--text-sm);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  font-size: var(--text-xs);
+  line-height: 20px;
+  font-weight: 600;
+}
+
 /* Status as icon, word and colour (NFR-22). */
 .notice {
   display: flex;
@@ -479,6 +571,11 @@ form .btn {
   color: var(--crit-text);
   font-weight: 500;
   line-height: 20px;
+}
+
+.notice[data-tone='ok'] {
+  background: var(--ok-tint);
+  color: var(--ok-text);
 }
 
 .notice svg {

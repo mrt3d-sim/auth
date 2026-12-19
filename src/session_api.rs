@@ -14,6 +14,7 @@ use url::{Url, form_urlencoded};
 
 use crate::{
     App,
+    access::Actor,
     accounts::Person,
     answer, cookies,
     pages::{self, Visitor},
@@ -24,7 +25,7 @@ use crate::{
 
 /// Who sends a request.
 pub enum Visit {
-    SignedIn(Box<Person>, OffsetDateTime),
+    SignedIn(Box<Actor>, OffsetDateTime),
     /// The access token is too old or unknown; a refresh may help.
     Renewable,
     SignedOut,
@@ -48,7 +49,8 @@ impl Visit {
             Some(person) => {
                 let expires_at = OffsetDateTime::from_unix_timestamp(claims.exp);
                 let expires_at = expires_at.unwrap_or(OffsetDateTime::UNIX_EPOCH);
-                Self::SignedIn(Box::new(person), expires_at)
+                let session = claims.sid;
+                Self::SignedIn(Box::new(Actor { person, session }), expires_at)
             }
         })
     }
@@ -111,7 +113,8 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
             signed_out()
         }
         Some(Visit::Renewable) => Json(json!({ "state": "expired", "user": null })).into_response(),
-        Some(Visit::SignedIn(person, expires_at)) => {
+        Some(Visit::SignedIn(actor, expires_at)) => {
+            let person = &actor.person;
             let admin_url = person.uses_admin().then(|| app.config.admin_url.as_str());
             Json(json!({
                 "state": "signed_in",

@@ -28,6 +28,16 @@ const MANY: Rate = Rate {
     every: Duration::from_secs(5),
 };
 
+/// Requests for a link by mail: each one can send a message to somebody who did not ask.
+const ONE_LINK: Rate = Rate {
+    burst: 3,
+    every: Duration::from_secs(600),
+};
+const LINKS: Rate = Rate {
+    burst: 20,
+    every: Duration::from_secs(60),
+};
+
 /// Logins share these by a keyed hash: fixed memory, and nobody can aim at the slot of another login.
 const SLOTS: usize = 1024;
 
@@ -51,6 +61,8 @@ struct Used {
     all: Allowance,
     sessions: Vec<Allowance>,
     unknown_refresh: Allowance,
+    links: Vec<Allowance>,
+    all_links: Allowance,
 }
 
 #[derive(Clone, Copy)]
@@ -92,6 +104,8 @@ impl Limiter {
                 all: unused,
                 sessions: vec![unused; SLOTS],
                 unknown_refresh: unused,
+                links: vec![unused; SLOTS],
+                all_links: unused,
             }),
         }
     }
@@ -145,6 +159,20 @@ impl Limiter {
         let allowed = allowance.has_one(&MANY, now);
         if allowed {
             allowance.take(&MANY, now);
+        }
+        allowed
+    }
+
+    /// One request for a link, by the name or address that somebody typed. The same for one that does not exist.
+    pub fn take_link(&self, name: &str) -> bool {
+        let now = Instant::now();
+        let slot = self.slot(name);
+        let mut used = self.used();
+        let allowed =
+            used.links[slot].has_one(&ONE_LINK, now) && used.all_links.has_one(&LINKS, now);
+        if allowed {
+            used.links[slot].take(&ONE_LINK, now);
+            used.all_links.take(&LINKS, now);
         }
         allowed
     }
@@ -225,6 +253,17 @@ mod tests {
         advance(Duration::from_secs(60)).await;
         assert_eq!(limiter.take("a", false), Taken::Yes);
         assert_eq!(limiter.take("a", false), Taken::No { first: true });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn links_are_rare_per_name_and_over_all() {
+        let limiter = Limiter::new();
+        let count = |name: &str| (0..10).filter(|_| limiter.take_link(name)).count();
+        assert_eq!(count("a"), 3);
+        let others = (0..100).filter(|i| limiter.take_link(&i.to_string()));
+        assert_eq!(others.count(), 17);
+        advance(Duration::from_secs(600)).await;
+        assert_eq!(count("a"), 1);
     }
 
     #[tokio::test(start_paused = true)]

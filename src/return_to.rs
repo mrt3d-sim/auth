@@ -1,5 +1,5 @@
 //! Where a person may be sent after a page of this service: only to one of the apps, so that a link to the sign-in
-//! page cannot end on a foreign site.
+//! page cannot end on a foreign site. The account page is the one page of this service that a person comes back to.
 
 use url::Url;
 
@@ -19,9 +19,54 @@ pub fn checked(text: &str, allowed: &[String]) -> Option<Url> {
     good.then_some(url)
 }
 
+/// The account page of the service at `own`, with the app that a person came from.
+pub fn own_account(text: &str, own: &str) -> Option<Url> {
+    let url = checked(text, &[own.to_owned()])?;
+    (url.path() == "/account").then_some(url)
+}
+
+/// Sets one parameter of the query and leaves every other character of the address as it was.
+pub fn set(url: &mut Url, name: &str, value: &str) {
+    let others = url.query().unwrap_or_default().split('&');
+    let others = others.filter(|pair| !pair.is_empty() && pair.split('=').next() != Some(name));
+    let mut pairs: Vec<_> = others.map(str::to_owned).collect();
+    pairs.push(format!("{name}={value}"));
+    url.set_query(Some(&pairs.join("&")));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_parameter_changes_and_the_rest_stays() {
+        for (before, after) in [
+            ("http://a/", "http://a/?lang=en"),
+            (
+                "http://a/?b=%20+c&lang=id&d#/e?lang=id",
+                "http://a/?b=%20+c&d&lang=en#/e?lang=id",
+            ),
+            ("http://a/?language=x", "http://a/?language=x&lang=en"),
+        ] {
+            let mut url = Url::parse(before).unwrap();
+            set(&mut url, "lang", "en");
+            assert_eq!(url.as_str(), after);
+        }
+    }
+
+    #[test]
+    fn only_the_account_page_of_this_service() {
+        let own = "http://localhost:8083";
+        assert!(own_account("http://localhost:8083/account?return_to=a", own).is_some());
+        for text in [
+            "http://localhost:8083/",
+            "http://localhost:8083/v1/session/resume",
+            "http://localhost:8083/account/../sign-in",
+            "http://localhost:5173/account",
+        ] {
+            assert!(own_account(text, own).is_none(), "{text}");
+        }
+    }
 
     #[test]
     fn only_addresses_of_the_apps() {

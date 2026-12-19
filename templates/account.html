@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% macro back_field(return_to) %}
+{% if let Some(return_to) = return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+{% endmacro %}
+{% block main %}
+<div class="card wide">
+  <h1>{{ i18n::tr("account.title") }}</h1>
+  <p class="muted">{{ i18n::tr("account.intro") }}</p>
+  {% include "problem.html" %}
+  {% if problem.is_none() %}{% if let Some(done) = done %}
+  <div class="notice" data-tone="ok" role="status">
+    {{ icons::icon("check", 18) }}
+    <p>{{ i18n::tr(format!("account.done.{done}")) }}</p>
+  </div>
+  {% endif %}{% endif %}
+
+  <section aria-labelledby="who">
+    <h2 id="who">{{ i18n::tr("account.profile") }}</h2>
+    <p class="fact"><span>{{ i18n::tr("sign_in.login") }}</span> <b>{{ user.person.login }}</b></p>
+    <p class="fact">
+      <span>{{ i18n::tr("invitation.email") }}</span>
+      {% if let Some(email) = user.email %}<b>{{ email }}</b>{% else %}{{ i18n::tr("account.no_email") }}{% endif %}
+    </p>
+    <form method="post" action="/account/name">
+      {% call back_field(return_to) %}{% endcall %}
+      <label for="display_name">{{ i18n::tr("invitation.name") }}</label>
+      <input class="input" id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="80" required>
+      <button class="btn">{{ i18n::tr("account.save_name") }}</button>
+    </form>
+  </section>
+
+  <section aria-labelledby="credentials">
+    <h2 id="credentials">{{ i18n::tr("account.credentials") }}</h2>
+    <p class="muted">{{ i18n::tr("account.credentials_note") }}</p>
+    <form method="post" action="/account/credentials">
+      {% call back_field(return_to) %}{% endcall %}
+      <input type="hidden" value="{{ user.person.login }}" autocomplete="username">
+      <label for="current">{{ i18n::tr("credentials.current") }}</label>
+      <input
+        class="input"
+        id="current"
+        name="current"
+        type="password"
+        autocomplete="current-password"
+        required
+      >
+      {% include "new_credentials.html" %}
+      <button class="btn">{{ i18n::tr("account.change") }}</button>
+    </form>
+  </section>
+
+  <section aria-labelledby="sessions">
+    <h2 id="sessions">{{ i18n::tr("account.sessions") }}</h2>
+    <ul class="sessions">
+      {% for session in sessions %}
+      <li>
+        <p>
+          {% let device = self::device_name(session.user_agent.as_deref()) %}
+          <b>{% if device.is_empty() %}{{ i18n::tr("account.unknown") }}{% else %}{{ device }}{% endif %}</b>
+          {% if session.id == current %}<span class="chip">{{ i18n::tr("account.this") }}</span>{% endif %}
+        </p>
+        <p class="muted">
+          {{ i18n::tr(format!("account.method.{}", session.method)) }} · {{ i18n::tr("account.used") }}
+          {{ self::jakarta(*session.last_used_at) }}
+        </p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if sessions.len() > 1 %}
+    <form method="post" action="/account/sessions">
+      {% call back_field(return_to) %}{% endcall %}
+      <button class="btn">{{ i18n::tr("account.end_others") }}</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <p class="foot"><a href="{{ back }}" data-app>{{ i18n::tr("signed_out.back") }}</a></p>
+</div>
+{% endblock %}

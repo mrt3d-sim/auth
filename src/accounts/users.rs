@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    Person, Row, Slice, insert, links,
+    Person, Row, Slice, created, insert, links,
     links::{Link, SETUP_HOURS},
     normal_email, normal_login, normal_name, person,
 };
@@ -154,17 +154,18 @@ pub async fn create(change: &mut Change, new: NewUser) -> Result<(User, Link), R
         roles: &new.roles,
     };
     let actor = Some(change.actor.person.id);
-    let detail = json!({ "roles": new.roles });
-    let id = insert(&mut change.db, row, actor, detail).await?;
+    let id = insert(&mut change.db, row, actor).await?;
+    created(&mut change.db, actor, id, json!({ "roles": new.roles })).await?;
     let link = links::new_setup(&mut change.db, id, actor, SETUP_HOURS).await?;
     Ok((find(&mut *change.db, id).await?, link))
 }
 
+/// `email`: `None` leaves it as it is.
 pub async fn update(
     change: &mut Change,
     id: &str,
     display_name: &str,
-    email: &str,
+    email: Option<&str>,
 ) -> Result<User, Refusal> {
     let id = id_of(id)?;
     change.actor.needs_for(id, "users.update")?;
@@ -173,7 +174,10 @@ pub async fn update(
         return Err(Reason::NotActive.into());
     }
     let display_name = normal_name(display_name).ok_or(Reason::InvalidDisplayName)?;
-    let email = optional_email(email)?;
+    let email = match email {
+        Some(email) => optional_email(email)?,
+        None => user.email.clone(),
+    };
     let mut changed = Vec::new();
     if display_name != user.person.display_name {
         changed.push("display_name");

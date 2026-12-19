@@ -11,9 +11,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    access::{self, Refusal},
+    access::{self, Change, Refusal},
     audit, hash,
-    session::{self, Which},
+    session::{self, Session, Which},
 };
 
 const MIN_PASSWORD: usize = 15;
@@ -76,7 +76,7 @@ fn normal_email(text: &str) -> Option<String> {
     valid.then_some(email)
 }
 
-fn normal_name(text: &str) -> Option<String> {
+pub fn normal_name(text: &str) -> Option<String> {
     let name = text.trim();
     let valid = (1..=80).contains(&name.chars().count()) && !name.contains(char::is_control);
     valid.then(|| name.to_owned())
@@ -139,7 +139,7 @@ pub async fn create(
     }
     let hash = new_hash(password).await?;
 
-    let created = async {
+    let creation = async {
         let mut tx = access::begin(pool).await?;
         let row = Row {
             login: &login,
@@ -148,11 +148,12 @@ pub async fn create(
             hash: Some(&hash),
             roles: &roles,
         };
-        insert(&mut tx, row, None, json!({ "roles": roles })).await?;
+        let id = insert(&mut tx, row, None).await?;
+        created(&mut tx, None, id, json!({ "roles": roles })).await?;
         tx.commit().await?;
         Ok(())
     };
-    match created.await {
+    match creation.await {
         Ok(()) => Ok(login),
         Err(Refusal::Rule(_)) => Err("another account has this username or e-mail address".into()),
         Err(Refusal::Database(error)) => Err(text(error)),
@@ -169,12 +170,11 @@ struct Row<'a> {
     roles: &'a [String],
 }
 
-/// Adds the account with its roles and its audit row. Only `LoginTaken` and `EmailTaken` are refusals.
+/// Adds the account with its roles; the audit row is for the caller. Only `LoginTaken` and `EmailTaken` are refusals.
 async fn insert(
     db: &mut PgConnection,
     row: Row<'_>,
-    actor: Option<Uuid>,
-    detail: serde_json::Value,
+    assigned_by: Option<Uuid>,
 ) -> Result<Uuid, Refusal> {
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO auth.users (login, display_name, email, credential_hash)
@@ -192,13 +192,21 @@ async fn insert(
     )
     .bind(id)
     .bind(row.roles)
-    .bind(actor)
-    .execute(&mut *db)
+    .bind(assigned_by)
+    .execute(db)
     .await?;
+    Ok(id)
+}
+
+async fn created(
+    db: &mut PgConnection,
+    actor: Option<Uuid>,
+    id: Uuid,
+    detail: serde_json::Value,
+) -> Result<(), sqlx::Error> {
     let target = id.to_string();
     let target = Some(("user", target.as_str()));
-    audit::record(db, actor, "user.created", target, detail).await?;
-    Ok(id)
+    audit::record(db, actor, "user.created", target, detail).await
 }
 
 /// Gives an account new credentials on behalf of the command line, and ends what the old ones opened.
@@ -245,6 +253,33 @@ async fn replace_credentials(
     let target = id.to_string();
     let target = Some(("user", target.as_str()));
     audit::record(db, actor, "user.credentials_changed", target, json!({})).await
+}
+
+/// New credentials that a person chose while signed in, and knew the old ones for. Every session ends; the browser in
+/// front of them gets the new one. `None`: the old ones changed since they were checked.
+pub async fn change_credentials(
+    pool: &PgPool,
+    session: Uuid,
+    old_hash: &str,
+    new_hash: &str,
+    user_agent: Option<&str>,
+) -> Result<Option<Session>, Refusal> {
+    let mut change = Change::begin(pool, session).await?;
+    let id = change.actor.person.id;
+    let same: bool = sqlx::query_scalar(
+        "SELECT credential_hash IS NOT DISTINCT FROM $2 FROM auth.users WHERE id = $1",
+    )
+    .bind(id)
+    .bind(old_hash)
+    .fetch_one(&mut *change.db)
+    .await?;
+    if !same {
+        return Ok(None);
+    }
+    replace_credentials(&mut change.db, id, new_hash, Some(id)).await?;
+    let session = session::open(&mut change.db, id, None, "credentials", user_agent).await?;
+    change.commit().await?;
+    Ok(session)
 }
 
 #[derive(Debug, PartialEq)]

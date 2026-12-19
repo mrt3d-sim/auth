@@ -1,13 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { DATABASE, NETWORK, TEMPLATE, cleanUp, docker, dsn } from './docker.ts';
+import { DATABASE, MAIL, NETWORK, TEMPLATE, cleanUp, docker, dsn } from './docker.ts';
 
-/** PostgreSQL, filled by the command line of the image `auth`. The password exists only while the tests run. */
+/** A mail server, and PostgreSQL filled by the command line of the image `auth`. The password exists only while the tests run. */
 export default async function setup(): Promise<() => void> {
   cleanUp();
   docker(['network', 'create', NETWORK]);
   const trust = ['-e', 'POSTGRES_HOST_AUTH_METHOD=trust', '-e', 'POSTGRES_USER=mrt3d'];
   docker(['run', '-d', '--name', DATABASE, '--label', NETWORK, '--network', NETWORK, ...trust, 'postgres:18.1-alpine']);
+  const mail = ['--name', MAIL, '--label', NETWORK, '--network', NETWORK, '-p', '127.0.0.1:4480:8025'];
+  docker(['run', '-d', ...mail, 'axllent/mailpit:v1.35.1']);
   for (let tries = 0; ; tries++) {
     try {
       // Over TCP: during its first start, PostgreSQL only listens on the socket.

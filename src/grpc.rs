@@ -17,6 +17,7 @@ use crate::{
         users::{self, NewUser},
     },
     audit,
+    mail::{IN_A_CALL, Letter},
     proto::{
         access_service_server::AccessService, audit_service_server::AuditService,
         invitation_service_server::InvitationService, role_service_server::RoleService,
@@ -246,12 +247,27 @@ impl From<audit::Event> for AuditEvent {
     }
 }
 
-/// The link for a person, after the change that made it is committed.
-async fn setup_link(app: &App, _user: &users::User, link: Link) -> SetupLink {
+/// Whether the mail server took the link. After the commit, so a message never names a link that does not exist.
+async fn mailed(app: &App, to: Option<&str>, letter: &Letter<'_>) -> bool {
+    match (&app.config.mailer, to) {
+        (Some(mailer), Some(to)) => mailer.send(to, letter, IN_A_CALL).await,
+        _ => false,
+    }
+}
+
+async fn setup_link(app: &App, user: &users::User, link: Link) -> SetupLink {
+    let url = app.config.page(&format!("/setup/{}", link.code));
+    let letter = Letter {
+        kind: "setup",
+        login: &user.person.login,
+        link: &url,
+        expires_at: link.expires_at,
+    };
+    let email_sent = mailed(app, user.email.as_deref(), &letter).await;
     SetupLink {
-        url: app.config.page(&format!("/setup/{}", link.code)),
+        url,
         expires_at: timestamp(link.expires_at),
-        email_sent: false,
+        email_sent,
     }
 }
 
@@ -329,7 +345,13 @@ impl UserService for App {
     async fn update_user(&self, request: Request<UpdateUserRequest>) -> Answer<UpdateUserResponse> {
         let mut change = change(self, &request).await?;
         let new = request.get_ref();
-        let user = users::update(&mut change, &new.user_id, &new.display_name, &new.email).await?;
+        let user = users::update(
+            &mut change,
+            &new.user_id,
+            &new.display_name,
+            Some(&new.email),
+        )
+        .await?;
         change.commit().await?;
         let user = Some(user.into());
         Ok(Response::new(UpdateUserResponse { user }))
@@ -569,10 +591,18 @@ impl InvitationService for App {
         let (invitation, link) =
             links::invite(&mut change, &new.email, &new.login, &new.role_codes).await?;
         change.commit().await?;
+        let accept_url = self.config.page(&format!("/invitations/{}", link.code));
+        let letter = Letter {
+            kind: "invitation",
+            login: &invitation.login,
+            link: &accept_url,
+            expires_at: link.expires_at,
+        };
+        let email_sent = mailed(self, Some(&invitation.email), &letter).await;
         Ok(Response::new(CreateInvitationResponse {
             invitation: Some(invitation.into()),
-            accept_url: self.config.page(&format!("/invitations/{}", link.code)),
-            email_sent: false,
+            accept_url,
+            email_sent,
         }))
     }
 
