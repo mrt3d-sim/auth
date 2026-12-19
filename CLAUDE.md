@@ -14,18 +14,18 @@ Identity service (ADR 0014): accounts, roles and permissions, sign-in for every 
 
 ## Commands
 
-Status: accounts on the command line, sign-in, sessions, tokens and the key set work. Not yet: gRPC, invitations, set-up links, mail, events, Google, the account page.
+Status: everything of the contract works except Google sign-in.
 
-- `cargo run` — serve on port 8083; needs `AUTH_POSTGRES_DSN`
+- `cargo run` — serve on ports 8083 and 9083 (gRPC); needs `AUTH_POSTGRES_DSN`
 - `cargo run -- user create --login <name> --role <role>`, `-- user set-credentials --login <name>` — hidden prompt on a terminal, else one line from stdin
 - `cargo run -- user import-cms` — copy the accounts of `cms` once
-- `cargo run -- token mint --login <name>` — 10 minute token on stdout; needs `AUTH_SIGNING_KEY`
+- `cargo run -- token mint --login <name>` — 10 minute token on stdout; needs `AUTH_SIGNING_KEY` or the key file
 - `cargo run -- key generate` — a value for `AUTH_SIGNING_KEY`
 - `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` — lint
 - `cargo test --locked` — tests; the variables are in SETUP.md, with a way to run all of this in a container when Rust is not installed
 - `cargo deny check` — advisories and licences
 - `docker build -t auth .` — image
-- `cd e2e && pnpm e2e` — the image `auth` in Chromium and WebKit; `pnpm typecheck`; `pnpm sync:upstream [--check]` — tokens and mark from the siblings
+- `cd e2e && pnpm e2e` — the image `auth` in Chromium and WebKit; `pnpm typecheck`; `pnpm sync:upstream [--check]` — tokens, mark and proto from the siblings
 - `bash ../platform/scripts/check-secrets.sh .` — run before every commit
 
 Full stack: `make up` from `../platform`.
@@ -36,9 +36,14 @@ Full stack: `make up` from `../platform`.
 |---|---|
 | `server.rs` | Router, origin check, `no-store`, `App`, `answer` (2 s limit and log for every query) |
 | `pages.rs`, `templates/` | The pages and the sign-in form; `render` sets CSP and language |
+| `link_pages.rs`, `account_page.rs` | Invitations, set-up links and `/forgot`; `/account` |
+| `grpc.rs`, `proto.rs`, `proto/` | The 25 calls: they translate between messages and `accounts/`, nothing more |
+| `access.rs` | The rules, each once: `Actor` (who acts), `Change` (a change with its audit rows and events), `Reason` |
+| `accounts/` | `users.rs`, `roles.rs`, `links.rs`: what the admin changes |
+| `events.rs`, `mail.rs` | RabbitMQ in the background, and the two messages; neither can fail a call |
 | `session_api.rs` | `/v1/session*`, the key set, CORS, `Visit` (who sends a request) |
 | `session.rs` | Start, rotate and end a session |
-| `accounts.rs` | `Person` with permissions, what the command line changes |
+| `accounts.rs` | `Person` with permissions, what the command line and the person change |
 | `keys.rs`, `cookies.rs`, `return_to.rs`, `limit.rs`, `hash.rs`, `audit.rs` | One job each |
 | `i18n/`, `icons.rs`, `assets.rs`, `head.js`, `public/` | Texts, pictures and files of the pages |
 | `main.rs`, `config.rs`, `log.rs` | Command line, settings, log lines |
@@ -57,6 +62,10 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 - No sign-up, as a page or as an endpoint; a test asks for the usual addresses.
 - The database is shared. Everything here lives in schema `auth`: write `auth.<table>` in every migration and query. Only `import-cms` reads `cms.users`, and nothing writes to it.
 - Never edit an applied migration; add a new file to `migrations/`. Accounts and audit rows are never deleted; the trigger `last_owner` keeps one owner who can sign in.
+- Every change to an account, a role or a link runs in `access::begin`, one after the other. A change of roles, a
+  disabled and a deleted account also call `announce` with the new version.
+- `src/proto/` is a copy of the contract; change it there and run `pnpm sync:upstream`.
+- The page of a link logs its route and never the code; `/forgot` answers the same for every name.
 - Every change to what an account may do, its status or its credentials raises `security_version` in the same transaction and writes an audit row. Never credentials, a code, a token or an address in a row.
 - Use SQLx queries checked at run time (`sqlx::query`), not the macros that need a database while compiling.
 - An address from outside goes through `return_to::checked` before it is used in a redirect or a link.
@@ -73,6 +82,6 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 
 ## Requirements
 
-Owned (PRD `AUTH-*`): AUTH-01 (HTTP part), AUTH-02, AUTH-03, AUTH-06, AUTH-07 (for what exists) and AUTH-08 are done; AUTH-04, AUTH-05 (beyond the last owner), AUTH-09 and AUTH-10 follow.
+Owned (PRD `AUTH-*`): AUTH-01 to AUTH-08 are done, and the part of AUTH-10 that publishes; AUTH-09 (Google) follows.
 
 Applicable NFRs: NFR-09 (Indonesian and English), NFR-10 (disclaimer), NFR-13 (no credentials), NFR-14 (public, no hosting), NFR-15 (contract-first), NFR-16 (languages), NFR-17 (runs standalone), NFR-18 (CI: lint, tests, check-secrets), NFR-22 (accessibility).

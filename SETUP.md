@@ -39,32 +39,47 @@ The variables are read from the process environment only; nothing loads `.env` b
 | Variable | Effect |
 |---|---|
 | `AUTH_TEST_POSTGRES_DSN` | PostgreSQL server for the integration tests; each test creates and drops its own database `auth_test_*` |
-| `AUTH_REQUIRE_INFRA=1` | fail instead of skip when the variable above is unset |
+| `AUTH_TEST_SMTP_URL`, `AUTH_TEST_MAILPIT_URL` | a Mailpit for the tests that send mail, and its HTTP address to read it |
+| `AUTH_TEST_AMQP_URL` | a RabbitMQ for the tests of the events |
+| `AUTH_REQUIRE_INFRA=1` | fail instead of skip when one of the variables above is unset |
 | `AUTH_REQUIRE_PLATFORM=1` | fail instead of skip when `../platform` (contract) is missing |
 
-With Rust and the database of section 2:
+With the database of section 2, a mail server and RabbitMQ:
+
+```bash
+docker run -d --name auth-testmail -p 127.0.0.1:51025:1025 -p 127.0.0.1:58025:8025 axllent/mailpit:v1.35.1
+docker run -d --name auth-testmq -p 127.0.0.1:55672:5672 rabbitmq:4.2.1-management-alpine
+```
+
+With Rust:
 
 ```bash
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
-AUTH_TEST_POSTGRES_DSN="$AUTH_POSTGRES_DSN" AUTH_REQUIRE_INFRA=1 cargo test --locked
+export AUTH_TEST_POSTGRES_DSN="$AUTH_POSTGRES_DSN" AUTH_TEST_SMTP_URL=smtp://127.0.0.1:51025 \
+  AUTH_TEST_MAILPIT_URL=http://127.0.0.1:58025 AUTH_TEST_AMQP_URL=amqp://guest:guest@127.0.0.1:55672/
+AUTH_REQUIRE_INFRA=1 cargo test --locked
 ```
 
 Without Rust, in the official image (the two volumes keep downloads and build output between runs; the parent folder is mounted so that
 the contract test finds `../platform`):
 
 ```bash
-docker run --rm --network container:auth-testdb -v "$(dirname "$PWD")":/w -w "/w/$(basename "$PWD")" \
+docker network create auth-test
+for name in auth-testdb auth-testmail auth-testmq; do docker network connect auth-test $name; done
+docker run --rm --network auth-test -v "$(dirname "$PWD")":/w -w "/w/$(basename "$PWD")" \
   -v auth-cargo:/usr/local/cargo/registry -v auth-target:/target -e CARGO_TARGET_DIR=/target \
-  -e AUTH_TEST_POSTGRES_DSN='postgres://mrt3d@127.0.0.1:5432/mrt3d?sslmode=disable' \
+  -e AUTH_TEST_POSTGRES_DSN='postgres://mrt3d@auth-testdb:5432/mrt3d?sslmode=disable' \
+  -e AUTH_TEST_SMTP_URL=smtp://auth-testmail:1025 -e AUTH_TEST_MAILPIT_URL=http://auth-testmail:8025 \
+  -e AUTH_TEST_AMQP_URL=amqp://guest:guest@auth-testmq:5672/ \
   -e AUTH_REQUIRE_INFRA=1 rust:1.100.1 \
   sh -c 'cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked'
 ```
 
 Licences and advisories: `brew install cargo-deny`, then `cargo deny check`. CI runs it too.
 
-The pages in a browser (Docker, Node 24 or newer and pnpm; it starts its own PostgreSQL, services on the ports from 4400 and small apps
-on the ports from 4440, and removes them, but tests the image `auth`, so build that first):
+The pages in a browser (Docker, Node 24 or newer and pnpm; it starts its own PostgreSQL and Mailpit, services on the ports from 4400 and small apps
+on the ports from 4440, Mailpit on 4480, and removes them, but tests the image `auth`, so build that first):
 
 ```bash
 docker build -t auth .
@@ -73,7 +88,7 @@ pnpm typecheck && pnpm e2e
 pnpm sync:upstream --check     # tokens.css and the mark are those of platform and assets
 ```
 
-Clean up: `docker rm -f -v auth-testdb && docker volume rm auth-cargo auth-target`.
+Clean up: `docker rm -f -v auth-testdb auth-testmail auth-testmq && docker network rm auth-test && docker volume rm auth-cargo auth-target`.
 
 ## 4. Before each commit (members)
 

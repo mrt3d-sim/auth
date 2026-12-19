@@ -19,13 +19,17 @@ How it fits:
   credentials.
 - The access token is a JWT (ES256, 10 minutes) in an `HttpOnly` cookie. [api](https://github.com/mrt3d-sim/api) and
   [cms](https://github.com/mrt3d-sim/cms) verify it with the public key set, without a call.
+- The admin of `cms` manages accounts, roles, invitations and the audit log over gRPC (port 9083). Each call carries the token of the
+  person who acts, and `auth` applies the rules itself: nobody gives a right they do not hold.
+- When the rights of an account change, `auth` says so on RabbitMQ (exchange `mrt3d.auth`), so a token from before stops counting within
+  about a second. Without RabbitMQ the 10 minutes of a token are the limit.
 - It shares a PostgreSQL database with them, but keeps everything in its own schema `auth`.
 - When it is down, nobody signs in and the controls stop within 10 minutes. The simulation and the views go on.
 
 ## Status
 
-Works: accounts on the command line, sign-in, sessions, tokens, the key set, the audit log. Next: the gRPC interface for the
-admin, invitations, set-up links, events, Google sign-in and the account page.
+Works: accounts on the command line, sign-in, sessions, tokens, the key set, the gRPC interface for the admin, invitations and
+set-up links by mail, the account page, events, the audit log. Next: Google sign-in.
 
 ## Run it
 
@@ -61,13 +65,18 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 |---|---|---|
 | `AUTH_POSTGRES_DSN` | none, required | PostgreSQL URL. Never logged |
 | `AUTH_ADDR` | `0.0.0.0:8083` | IP address and port to listen on |
+| `AUTH_GRPC_ADDR` | `0.0.0.0:9083` | IP address and port of the gRPC interface. For `cms` only; never open it to other machines |
 | `AUTH_PUBLIC_ORIGIN` | `http://localhost:8083` | Origin of this service in the browser, and the issuer in its tokens. With `https` the cookies are `Secure` |
 | `AUTH_ALLOWED_ORIGINS` | ports 8082, 5173, 5174 of `http://localhost` | The apps, separated by commas: where a person may be sent back to, and whose pages may call with cookies. `*` is refused |
 | `AUTH_ADMIN_URL` | `http://localhost:8082/admin` | Start page of a person who may do more than control the simulation |
 | `AUTH_HOME_URL` | `http://localhost:5173/` | Start page of everybody else |
 | `AUTH_COOKIE_DOMAIN` | none | The domain that all hosted apps share |
-| `AUTH_SIGNING_KEY` | none | A value of `auth key generate`. Without it the service makes a key at every start, and `auth token mint` refuses |
+| `AUTH_SIGNING_KEY` | none | A value of `auth key generate`. Without it the service makes one |
+| `AUTH_KEY_FILE` | none; in the image `/var/lib/auth/signing-key` | Where a key that the service made stays, so that it survives a restart and `auth token mint` can use it. Empty: the key lasts until the service stops |
 | `AUTH_SIGNING_KEY_PREVIOUS` | none | The key before, so that tokens it signed still count |
+| `AUTH_SMTP_URL` | none | Mail server, `smtp://<host>:<port>`, without TLS and credentials. Empty: no mail, and an admin hands the link over |
+| `AUTH_MAIL_FROM` | `mrt3d-sim@localhost` | Sender of the messages |
+| `AUTH_AMQP_URL` | none | RabbitMQ, `amqp://…`. Empty: no events |
 
 A missing DSN or an invalid value stops the process with exit code 1 and one log line that names the variable.
 
@@ -87,14 +96,20 @@ characters. Roles at the start: `owner` (everything, locked), `editor`, `operato
 
 **Change the signing key:** put the old value into `AUTH_SIGNING_KEY_PREVIOUS`, a new one into `AUTH_SIGNING_KEY`, start again, and
 remove the old one after 15 minutes. After a leak, leave the previous one empty: every token ends at once, and browsers
-refresh by themselves.
+refresh by themselves. A key that the service made goes away with its container.
 
 ## Sign-in and sessions
 
 - **No sign-up**, as a page or as an endpoint. An account is made by an owner, or by invitation.
 - **Pages** are HTML from the server, in Indonesian and English, light and dark, down to 390 px. They work without JavaScript;
   a small script adds the language and theme menus.
-- **Return address:** parsed as a URL; its origin must be one of the apps, otherwise the start page is used.
+- **Links** for an invitation or for new credentials work once. An admin gets one for 72 hours, the page `/forgot` mails one for an hour. The
+  code is 32 random bytes; the database has only its hash, and the log only the route.
+- **`/forgot`** gives the same answer for every name, in the same time: 3 messages per name and then one in 10 minutes, over all 20 and then
+  one per minute. Without a mail server the page names an owner instead.
+- **`/account`** is for everybody who is signed in: display name, credentials (the old ones are asked, all other sessions end), and the
+  open sessions.
+- **Return address:** parsed as a URL; its origin must be one of the apps (or it is `/account`), otherwise the start page is used.
 - **Stored** is an Argon2id hash (64 MiB, 3 rounds). An unknown username costs the same time and gets the same answer.
 - **Limit:** per username 5 attempts and then one per minute, over all 30 and then one per 5 seconds. It slows down and never
   locks. A browser that signed in before has its own 5 attempts, so a flood of guesses does not keep its user out. A
@@ -109,6 +124,27 @@ refresh by themselves.
   change or remove one. No network addresses, no e-mail addresses.
 - **The last owner** who can really sign in cannot be disabled, emptied or demoted; a trigger in the database refuses it.
 
+## Audit actions
+
+What `auth.audit_log.action` can be; the admin has a text for each.
+
+| Action | When |
+|---|---|
+| `user.created`, `user.imported` | A new account, or one copied from `cms` |
+| `user.updated` | Display name or address |
+| `user.roles_changed` | With `added` and `removed` |
+| `user.disabled`, `user.enabled`, `user.deleted` | Status. A deleted account keeps its username and its rows |
+| `user.credentials_changed` | On the account page, by a set-up link or on the command line |
+| `setup_link.created` | By an admin, or on `/forgot` (then without an actor) |
+| `role.created`, `role.renamed`, `role.deleted` | Roles |
+| `role.permissions_changed` | With `added` and `removed` |
+| `invitation.created`, `invitation.revoked`, `invitation.accepted` | Invitations |
+| `session.signed_in`, `session.signed_out` | One session |
+| `session.revoked` | Sessions ended by an admin or on the account page |
+| `session.reused` | A refresh token came back, so the session ended |
+| `session.throttled` | The first refused attempt in a row |
+| `token.minted` | `auth token mint` |
+
 ## Behaviour
 
 | Situation | What happens |
@@ -116,6 +152,8 @@ refresh by themselves.
 | Database not there at start | Retries a refused connection for 30 s, then exits with code 1 |
 | Database goes away later | `/healthz` 200, `/readyz` 503, pages say so. It recovers without a restart |
 | Database hangs | Every answer within about 2 s |
+| Mail server not there | The call works and answers `email_sent: false`; the log says why, without the address |
+| RabbitMQ not there | Nothing waits for it. One warning, a new try every 5 s, and the events until then are lost |
 | SIGTERM or SIGINT | Finishes open requests for up to 5 s, then exits with code 0 |
 
 Logs are one JSON object per line on stdout with `ts`, `level`, `service` and `msg`. Every response has an `X-Request-ID`, taken from the
@@ -125,9 +163,10 @@ The contract lives in the private companion repo `platform` (members only) and i
 
 ## Tests
 
-`cargo test` runs everything; tests that need PostgreSQL or the contract are skipped when those are missing.
+`cargo test` runs everything; tests that need PostgreSQL, Mailpit, RabbitMQ or the contract are skipped when those are missing.
 [SETUP.md](SETUP.md) has the commands, also without a Rust installation. `e2e/` runs the real image in Chromium at three sizes and
-in WebKit, with a small app on another port: there and back, with and without JavaScript, by keyboard, and axe on every page.
+in WebKit, with a small app on another port: there and back, invitations and links by mail, with and
+without JavaScript, by keyboard, and axe on every page.
 
 ## Licence
 
