@@ -55,7 +55,12 @@ pub async fn open(
     )
     .execute(&mut *db)
     .await?;
-    // Waits for a change of the account that is under way, so no session of the old credentials survives it.
+    // Waits for a change of the account that is under way, so no session of the old credentials survives it. In its own
+    // statement: the next one then sees all of that change, and not the new version with the old permissions.
+    sqlx::query("SELECT FROM auth.users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .execute(&mut *db)
+        .await?;
     let person: Option<Person> = sqlx::query_as(concat!(
         "UPDATE auth.users u SET last_sign_in_at = now()
           WHERE u.id = $1 AND u.status = 'active' AND ($2 IS NULL OR u.credential_hash = $2) RETURNING ",

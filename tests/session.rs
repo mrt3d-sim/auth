@@ -3,7 +3,9 @@
 mod common;
 
 use axum::http::Method;
-use common::{Browser, DASHBOARD, ORIGIN, RIGHT, TestDb, router, run, texts};
+use common::{
+    Answer, Browser, DASHBOARD, ORIGIN, RIGHT, TestDb, app, router, run, texts, until_one_waits,
+};
 use serde_json::json;
 
 const ACCESS: &str = "mrt3d_access";
@@ -172,6 +174,59 @@ async fn rights_come_from_the_tables_and_a_change_wants_for_a_new_token() {
         assert_eq!(browser.state().await, state);
         let expected = if status == "active" { 204 } else { 401 };
         assert_eq!(browser.clone().refresh().await, expected);
+    }
+    db.drop().await;
+}
+
+/// A sign-in that waits while the rights of the account change gets the new ones, with the new version.
+#[tokio::test]
+async fn a_token_never_has_old_rights_under_a_new_version() {
+    let Some((db, pool)) = TestDb::with_accounts("together").await else {
+        return;
+    };
+    let app = app(&pool, &[]);
+    let router = auth::router(app.clone());
+    let verifier = &app.keys.verifier;
+    for way in ["page", "command line"] {
+        let mut change = pool.begin().await.unwrap();
+        for sql in [
+            "UPDATE auth.users SET security_version = security_version + 1 WHERE login = 'edi'",
+            "DELETE FROM auth.user_roles WHERE user_id = (SELECT id FROM auth.users WHERE login = 'edi')",
+            match way {
+                "page" => {
+                    "INSERT INTO auth.user_roles (user_id, role_code)
+                        SELECT id, 'operator' FROM auth.users WHERE login = 'edi'"
+                }
+                _ => {
+                    "INSERT INTO auth.user_roles (user_id, role_code)
+                        SELECT id, 'viewer' FROM auth.users WHERE login = 'edi'"
+                }
+            },
+        ] {
+            sqlx::query(sql).execute(&mut *change).await.unwrap();
+        }
+        let (app, mut browser) = (app.clone(), Browser::new(&router));
+        let token = tokio::spawn(async move {
+            if way == "page" {
+                browser.sign_in("edi", RIGHT).await.location();
+                browser.cookie(ACCESS).to_owned()
+            } else {
+                let (person, session, ends) =
+                    auth::accounts::for_token(&app.pool, "edi").await.unwrap();
+                app.keys.sign(&person, session, ends).unwrap()
+            }
+        });
+        until_one_waits(&pool).await;
+        change.commit().await.unwrap();
+        let token = token.await.unwrap();
+        let rights = [
+            "SELECT security_version::text FROM auth.users WHERE login = 'edi'",
+            "SELECT permission_code FROM auth.role_permissions JOIN auth.user_roles USING (role_code)
+              WHERE user_id = (SELECT id FROM auth.users WHERE login = 'edi') ORDER BY permission_code COLLATE \"C\"",
+        ];
+        let claims = verifier.verify(&token).unwrap();
+        assert_eq!(claims.ver.to_string(), texts(&pool, rights[0]).await[0]);
+        assert_eq!(claims.perms, texts(&pool, rights[1]).await, "{way}");
     }
     db.drop().await;
 }

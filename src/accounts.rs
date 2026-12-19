@@ -350,12 +350,18 @@ pub async fn for_token(
 ) -> Result<(Person, Uuid, OffsetDateTime), String> {
     let open = async {
         let mut tx = pool.begin().await?;
+        let login = normal_login(login);
+        // In its own statement, as in `session::open`.
+        sqlx::query("SELECT FROM auth.users WHERE login = $1 FOR UPDATE")
+            .bind(&login)
+            .execute(&mut *tx)
+            .await?;
         let person: Option<Person> = sqlx::query_as(concat!(
             "SELECT ",
             person!(),
-            " FROM auth.users u WHERE u.login = $1 AND u.status = 'active' FOR UPDATE"
+            " FROM auth.users u WHERE u.login = $1 AND u.status = 'active'"
         ))
-        .bind(normal_login(login))
+        .bind(login)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(person) = person else {

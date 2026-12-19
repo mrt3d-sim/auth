@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use auth::{
@@ -145,6 +146,19 @@ pub async fn texts(pool: &PgPool, sql: &str) -> Vec<String> {
         .fetch_all(pool)
         .await
         .unwrap()
+}
+
+/// Comes back when a connection to this database waits for a lock.
+pub async fn until_one_waits(pool: &PgPool) {
+    let waiting = "SELECT 'x' FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    let until = async {
+        while texts(pool, waiting).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(10), until).await;
+    waited.expect("nobody waits for a lock");
 }
 
 /// A file of the contract. `None` (skip) without `platform`, unless `AUTH_REQUIRE_PLATFORM=1`.
