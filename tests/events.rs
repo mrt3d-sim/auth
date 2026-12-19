@@ -35,7 +35,8 @@ fn broker() -> Option<String> {
         assert!(!required("AUTH_REQUIRE_INFRA"), "AUTH_TEST_AMQP_URL unset");
         eprintln!("skipped: AUTH_TEST_AMQP_URL is not set");
     }
-    url
+    // `lapin` reads an address that ends in a slash as one without a virtual host.
+    url.map(|url| url.trim_end_matches('/').to_owned())
 }
 
 /// What api and cms do: a queue of their own for `user.*`.
