@@ -17,11 +17,11 @@
 // Permissions
 //   A permission is `<module>.<action>`, for example `users.create` or `releases.publish`. Each call
 //   below names the one it needs. Two rules hold on top of that, for every call that changes something:
-//     - Nobody gives what they do not hold: a role put on an account, offered in an invitation, or a
-//       permission added to a role must be covered by the acting person's own permissions
-//       (`permission_not_held`).
+//     - Nobody gives or takes away what they do not hold: a role put on an account, offered in an
+//       invitation, a permission added to or removed from a role, or a role that is deleted must be
+//       covered by the acting person's own permissions (`permission_not_held`).
 //     - Nobody manages an account that holds a permission they lack: no set-up link, no disabling,
-//       no deleting, no change of roles, no ending of sessions (`target_holds_more`).
+//       no deleting, no change of name, address or roles, no ending of sessions (`target_holds_more`).
 //
 // Request id
 //   The metadata key `x-request-id` carries the X-Request-ID of the browser call (ADR 0012).
@@ -35,6 +35,9 @@
 //     FAILED_PRECONDITION  last_owner, self_forbidden, role_locked, role_in_use, not_active
 //     INVALID_ARGUMENT     invalid_login, invalid_email, invalid_display_name, invalid_code, invalid_name,
 //                          invalid_page, invalid_query, unknown_role, unknown_permission, no_role
+//   UNAVAILABLE (the database does not answer) and OUT_OF_RANGE (a message over 64 KiB) have no reason.
+//   `not_active` also answers a change to an account that is deleted or an invitation that is no longer
+//   open; `unknown_role` also answers a filter. Disabling, deleting or revoking twice is not an error.
 //   The message text is English and for logs; a user interface shows its own text for the reason.
 
 syntax = "proto3";
@@ -100,6 +103,8 @@ service UserService {
   rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
 
   // Needs `users.update`. Display name and e-mail. A person may change their own display name without it.
+  // Another e-mail address, or none, ends open set-up links. One's own address is changed on the page
+  // `/account` of `auth`, with the current credentials; here it is refused with `self_forbidden`.
   rpc UpdateUser(UpdateUserRequest) returns (UpdateUserResponse);
 
   // Needs `users.assign_roles`. Replaces the roles of an account. Refused with `last_owner` when it
@@ -107,11 +112,15 @@ service UserService {
   rpc SetUserRoles(SetUserRolesRequest) returns (SetUserRolesResponse);
 
   // Needs `users.update`. Makes a single-use link with which the person chooses new sign-in credentials.
-  // Using it ends their sessions. An earlier link that was not used stops working. Refused with
-  // `not_active` for an account that is disabled or deleted.
+  // Using it ends their sessions and leaves only the way to sign in that was chosen there. An earlier
+  // link of an administrator stops working. The link also stops working when the account gets another
+  // address, is disabled, or holds something that the person who made the link does not hold, and when
+  // that person is no longer active or may no longer make links. Refused with `not_active` for an
+  // account that is disabled or deleted, and with `self_forbidden` for one's own.
   rpc CreateSetupLink(CreateSetupLinkRequest) returns (CreateSetupLinkResponse);
 
-  // Needs `users.update`. Ends every session of the account and refuses new sign-ins. Refused with
+  // Needs `users.update`. Ends every session and open set-up link of the account, revokes the open
+  // links and invitations its person made, and refuses new sign-ins. Refused with
   // `self_forbidden` for one's own account and with `last_owner` for the last active owner.
   rpc DisableUser(DisableUserRequest) returns (DisableUserResponse);
 
@@ -335,13 +344,14 @@ service RoleService {
   rpc UpdateRole(UpdateRoleRequest) returns (UpdateRoleResponse);
 
   // Needs `roles.delete`. Refused with `role_locked` for `owner` and with `role_in_use` while an
-  // account holds the role or an open invitation offers it.
+  // account holds the role or an open invitation offers it, and with `permission_not_held` when the
+  // role has a permission that the acting person lacks.
   rpc DeleteRole(DeleteRoleRequest) returns (DeleteRoleResponse);
 
   // Needs `roles.update`. Adds and removes permissions of one or more roles in one transaction: all
   // of it or none. This is the "save" of the matrix, after the person confirmed the differences.
   // Everyone who holds a changed role gets a new security version. Refused with `role_locked` when
-  // a change names `owner`.
+  // a change names `owner` and with `invalid_query` when there is no change in the request.
   rpc UpdateRolePermissions(UpdateRolePermissionsRequest) returns (UpdateRolePermissionsResponse);
 }
 
@@ -460,7 +470,8 @@ service InvitationService {
   rpc GetInvitation(GetInvitationRequest) returns (GetInvitationResponse);
 
   // Needs `invitations.invite`. Makes an invitation and, when the service has a mail server, sends
-  // it. An open invitation for the same address or login is revoked first.
+  // it. An open invitation for the same address or login is revoked first. It can be accepted only
+  // while the person who made it is active, may invite, and holds everything the offered roles hold.
   rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse);
 
   // Needs `invitations.revoke`.
@@ -562,7 +573,8 @@ service AuditService {
 message AuditEvent {
   int64 id = 1;
   google.protobuf.Timestamp at = 2;
-  // Empty: the command line, or a sign-in attempt that named no account.
+  // Empty: the command line, or nobody who was signed in (a refused sign-in, forgotten credentials, a
+  // refresh cookie that came back).
   string actor_login = 3;
   // `<thing>.<what happened>`, for example `user.disabled`.
   string action = 4;
