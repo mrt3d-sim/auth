@@ -98,7 +98,8 @@ test.describe('without JavaScript', () => {
     await expect(page.locator('h1')).toHaveText('Sign in', { useInnerText: true });
     await expect(page).toHaveTitle('Sign in · MRT3D Sim');
     await fillSignIn(page, 'operator');
-    await page.waitForURL(`${stack.app}/view?a=1&b=2#part`);
+    // The language that the link chose goes back with the person (decision 144).
+    await page.waitForURL(`${stack.app}/view?a=1&b=2&lang=en#part`);
     await signOut(page, stack);
 
     await roundTrip(page, stack);
