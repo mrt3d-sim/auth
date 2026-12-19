@@ -147,6 +147,7 @@ pub async fn create(
             login: &login,
             display_name: &display_name,
             email: email.as_deref(),
+            email_set_by: None,
             hash: Some(&hash),
             google_sub: None,
             roles: &roles,
@@ -168,6 +169,8 @@ struct Row<'a> {
     login: &'a str,
     display_name: &'a str,
     email: Option<&'a str>,
+    /// The administrator who chose the address for them.
+    email_set_by: Option<Uuid>,
     /// `None`: the person opens a set-up link first.
     hash: Option<&'a str>,
     google_sub: Option<&'a str>,
@@ -182,14 +185,15 @@ async fn insert(
     assigned_by: Option<Uuid>,
 ) -> Result<Uuid, Refusal> {
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO auth.users (login, display_name, email, credential_hash, google_sub)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        "INSERT INTO auth.users (login, display_name, email, credential_hash, google_sub, email_set_by)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
     )
     .bind(row.login)
     .bind(row.display_name)
     .bind(row.email)
     .bind(row.hash)
     .bind(row.google_sub)
+    .bind(row.email_set_by)
     .fetch_one(&mut *db)
     .await?;
     sqlx::query(

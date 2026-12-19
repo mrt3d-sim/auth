@@ -163,8 +163,8 @@ impl Actor {
 }
 
 /// A link does nothing that its maker could not do at the moment of its use: they are active, have one of `rights` and
-/// hold everything that the link `gives`. Within `begin` no change of a right comes in between. `maker`: `None` for a
-/// link that went to the address of the account itself, or that the command line made.
+/// hold everything that the link `gives`. Within `begin` no change of a right comes in between. `maker`: `None` for
+/// one that nobody else had a hand in: the person themselves, or the command line.
 pub async fn could_do(
     db: &mut PgConnection,
     maker: Option<Uuid>,

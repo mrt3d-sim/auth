@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Browser, Log, ORIGIN, RIGHT, TestDb, router, texts};
+use common::{Browser, Log, ORIGIN, RIGHT, TestDb, router, run, texts};
 
 const WRONG: &str = "wrong horse battery";
 const NEW: &str = "another hunter2 sentence";
@@ -195,5 +195,77 @@ async fn an_open_session_is_no_way_to_guess() {
     // A request from another site changes nothing.
     browser.origin = Some("http://example.org".into());
     assert_eq!(browser.post("/account/sessions", &[]).await.status, 403);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn ones_own_address_changes_with_proof_only() {
+    let Some((db, pool)) = TestDb::with_accounts("account_email").await else {
+        return;
+    };
+    let (log, _guard) = Log::start();
+    for sql in [
+        "UPDATE auth.users SET email = login || '@example.org' WHERE login <> 'otto'",
+        "INSERT INTO auth.setup_links (code_hash, user_id, expires_at)
+         SELECT sha256('asked'), id, now() + interval '1 hour' FROM auth.users WHERE login = 'olga'",
+    ] {
+        run(&pool, sql).await.unwrap();
+    }
+    let email = "SELECT coalesce(email, '-') FROM auth.users WHERE login = 'olga'";
+    let open = "SELECT 'x' FROM auth.setup_links WHERE revoked_at IS NULL";
+    // The only owner.
+    let mut browser = Browser::new(&router(&pool));
+    browser.sign_in("olga", RIGHT).await;
+    let page = browser.get("/account").await.text;
+    assert!(page.contains(r#"value="olga@example.org""#), "{page}");
+
+    let new = "olga.new@example.org";
+    for (address, current, status, text) in [
+        (new, None, 422, "sekarang salah atau belum diisi"),
+        (new, Some(WRONG), 422, "sekarang salah atau belum diisi"),
+        ("olga.new", Some(RIGHT), 422, "bukan alamat e-mail"),
+        ("edi@example.org", Some(RIGHT), 409, "sudah dipakai"),
+    ] {
+        let mut fields = vec![("email", address)];
+        fields.extend(current.map(|current| ("current", current)));
+        let answer = browser.post("/account/email", &fields).await;
+        assert!(
+            answer.status == status && answer.text.contains(text),
+            "{address}: {} {}",
+            answer.status,
+            answer.text
+        );
+        // What was typed comes back, but never the credentials.
+        assert!(answer.text.contains(&format!(r#"value="{address}""#)));
+        assert!(!answer.text.contains("hunter2") && !answer.text.contains(WRONG));
+        assert_eq!(texts(&pool, email).await, ["olga@example.org"]);
+        assert_eq!(texts(&pool, open).await.len(), 1);
+    }
+
+    let fields = [
+        ("email", " Olga.New@example.org "),
+        ("current", RIGHT),
+        ("return_to", FROM),
+    ];
+    let to = browser.post("/account/email", &fields).await;
+    let to = to.location().to_owned();
+    assert!(to.starts_with("/account?done=email&return_to="), "{to}");
+    let page = browser.get(&to).await.text;
+    assert!(
+        page.contains("Alamat e-mail disimpan") && page.contains(new),
+        "{page}"
+    );
+    assert_eq!(texts(&pool, email).await, [new]);
+    assert!(texts(&pool, open).await.is_empty());
+    let none = [("email", ""), ("current", RIGHT)];
+    let answer = browser.post("/account/email", &none).await;
+    assert_eq!(answer.location(), "/account?done=email");
+    assert_eq!(texts(&pool, email).await, ["-"]);
+
+    let rows = "SELECT action || detail::text FROM auth.audit_log WHERE action LIKE 'user.up%' ORDER BY id";
+    let row = r#"user.updated{"changed": ["email"]}"#;
+    assert_eq!(texts(&pool, rows).await, [row, row]);
+    let lines = serde_json::to_string(&log.take()).unwrap();
+    assert!(!lines.contains("example.org"), "{lines}");
     db.drop().await;
 }

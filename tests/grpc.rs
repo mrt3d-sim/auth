@@ -509,7 +509,7 @@ async fn ones_own_account_needs_no_permission() {
         .unwrap();
     let user = user.into_inner().user.unwrap();
     assert_eq!((&*user.display_name, &*user.email), ("Changed", ""));
-    // The address decides who gets a link, so it is not for everybody to change.
+    // The address decides who gets a link, so it takes proof, on the account page.
     let request = UpdateUserRequest {
         user_id: user_id(&id),
         display_name: "Changed".into(),
@@ -517,8 +517,8 @@ async fn ones_own_account_needs_no_permission() {
     };
     is(
         plain.users.update_user(request).await,
-        DENIED,
-        "permission_denied",
+        FAILED,
+        "self_forbidden",
     );
 
     let sessions = ListUserSessionsRequest {
@@ -806,13 +806,24 @@ async fn nobody_locks_everybody_out() {
     };
     let olga = account(&pool, "olga", "owner").await;
     let mut owner = Caller::of(&app, "olga").await;
-    for name in ["DisableUser", "DeleteUser"] {
+    for name in ["DisableUser", "DeleteUser", "CreateSetupLink"] {
         is(
             call(&mut owner, name, &olga).await,
             FAILED,
             "self_forbidden",
         );
     }
+    let own = |email: &str| UpdateUserRequest {
+        user_id: user_id(&olga),
+        display_name: "Olga O.".into(),
+        email: email.into(),
+    };
+    is(
+        owner.users.update_user(own("olga@example.org")).await,
+        FAILED,
+        "self_forbidden",
+    );
+    owner.users.update_user(own("")).await.unwrap();
     // The only owner, by herself and by somebody who holds everything without being one.
     is(
         owner

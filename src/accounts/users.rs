@@ -11,7 +11,7 @@ use super::{
     normal_email, normal_login, normal_name, person,
 };
 use crate::{
-    access::{Actor, Change, Reason, Refusal},
+    access::{self, Actor, Change, Reason, Refusal},
     events::Event,
     session::{self, Which},
 };
@@ -147,15 +147,16 @@ pub async fn create(change: &mut Change, new: NewUser) -> Result<(User, Link), R
     let display_name = normal_name(&new.display_name).ok_or(Reason::InvalidDisplayName)?;
     let email = optional_email(&new.email)?;
     change.actor.gives_roles(&mut change.db, &new.roles).await?;
+    let actor = Some(change.actor.person.id);
     let row = Row {
         login: &login,
         display_name: &display_name,
         email: email.as_deref(),
+        email_set_by: actor,
         hash: None,
         google_sub: None,
         roles: &new.roles,
     };
-    let actor = Some(change.actor.person.id);
     let id = insert(&mut change.db, row, actor).await?;
     created(&mut change.db, actor, id, json!({ "roles": new.roles })).await?;
     let link = links::new_setup(&mut change.db, id, actor, SETUP_HOURS).await?;
@@ -185,18 +186,23 @@ pub async fn update(
         changed.push("display_name");
     }
     if email != user.email {
-        change.actor.needs("users.update")?;
+        // An open session alone would otherwise become new credentials, by way of `/forgot`.
+        change.actor.is_not(id)?;
         changed.push("email");
     }
     if changed.is_empty() {
         return Ok(user);
     }
     sqlx::query(
-        "UPDATE auth.users SET display_name = $2, email = $3, updated_at = now() WHERE id = $1",
+        "UPDATE auth.users
+            SET display_name = $2, email = $3, updated_at = now(),
+                email_set_by = CASE WHEN email IS NOT DISTINCT FROM $3 THEN email_set_by ELSE $4 END
+          WHERE id = $1",
     )
     .bind(id)
     .bind(display_name)
     .bind(email)
+    .bind(change.actor.person.id)
     .execute(&mut *change.db)
     .await?;
     if changed.contains(&"email") {
@@ -209,6 +215,25 @@ pub async fn update(
         .record("user.updated", ("user", &target), detail)
         .await?;
     find(&mut *change.db, id).await
+}
+
+/// The address that a person gives for themselves; empty for none. The same one again says that it is right, whoever set
+/// it. The proof that the account is theirs is for the caller.
+pub async fn set_own_email(change: &mut Change, email: &str) -> Result<(), Refusal> {
+    let id = change.actor.person.id;
+    sqlx::query(
+        "UPDATE auth.users SET email = $2, email_set_by = NULL, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(optional_email(email)?)
+    .execute(&mut *change.db)
+    .await?;
+    links::revoke_setup(&mut change.db, id, false).await?;
+    let target = id.to_string();
+    let detail = json!({ "changed": ["email"] });
+    Ok(change
+        .record("user.updated", ("user", &target), detail)
+        .await?)
 }
 
 pub async fn set_roles(change: &mut Change, id: &str, roles: &[String]) -> Result<User, Refusal> {
@@ -256,14 +281,26 @@ pub async fn set_roles(change: &mut Change, id: &str, roles: &[String]) -> Resul
     find(&mut *change.db, id).await
 }
 
+/// The account comes without its address when no message may go there.
 pub async fn new_setup_link(change: &mut Change, id: &str) -> Result<(User, Link), Refusal> {
     change.actor.needs("users.update")?;
-    let user = managed(change, id_of(id)?).await?;
+    let id = id_of(id)?;
+    change.actor.is_not(id)?;
+    let mut user = managed(change, id).await?;
     if user.status != "active" {
         return Err(Reason::NotActive.into());
     }
     let actor = Some(change.actor.person.id);
-    let link = links::new_setup(&mut change.db, user.person.id, actor, SETUP_HOURS).await?;
+    let link = links::new_setup(&mut change.db, id, actor, SETUP_HOURS).await?;
+    let set_by = sqlx::query_scalar("SELECT email_set_by FROM auth.users WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *change.db)
+        .await?;
+    let gives = &user.person.permissions;
+    if !access::could_do(&mut change.db, set_by, links::MAKERS, gives).await? {
+        // No message, as from `/forgot`; the administrator hands the link over.
+        user.email = None;
+    }
     Ok((user, link))
 }
 
@@ -280,6 +317,7 @@ pub async fn disable(change: &mut Change, id: &str) -> Result<User, Refusal> {
     set_status(change, id, "disabled").await?;
     session::revoke(&mut change.db, id, Which::All, "disabled").await?;
     links::revoke_setup(&mut change.db, id, false).await?;
+    links::revoke_made_by(change, id).await?;
     find(&mut *change.db, id).await
 }
 
@@ -312,6 +350,7 @@ pub async fn delete(change: &mut Change, id: &str) -> Result<User, Refusal> {
         .await?;
     session::revoke(&mut change.db, id, Which::All, "deleted").await?;
     links::revoke_setup(&mut change.db, id, false).await?;
+    links::revoke_made_by(change, id).await?;
     find(&mut *change.db, id).await
 }
 
@@ -322,6 +361,7 @@ async fn set_status(change: &mut Change, id: Uuid, status: &str) -> Result<(), s
             SET status = $2, security_version = security_version + 1, updated_at = now(),
                 display_name = CASE WHEN $2 = 'deleted' THEN login ELSE display_name END,
                 email = CASE WHEN $2 = 'deleted' THEN NULL ELSE email END,
+                email_set_by = CASE WHEN $2 = 'deleted' THEN NULL ELSE email_set_by END,
                 credential_hash = CASE WHEN $2 = 'deleted' THEN NULL ELSE credential_hash END,
                 google_sub = CASE WHEN $2 = 'deleted' THEN NULL ELSE google_sub END
           WHERE id = $1 RETURNING security_version",

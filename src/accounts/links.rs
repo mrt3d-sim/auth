@@ -1,7 +1,7 @@
 //! Links that work once: an invitation makes an account, a set-up link gives an existing one new credentials. The
 //! database has the SHA-256 of a code, and only the answer that made a link has the code itself.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -17,6 +17,8 @@ use crate::{
 /// A link that an administrator made.
 pub const SETUP_HOURS: i32 = 72;
 const INVITATION_HOURS: i32 = 72;
+/// Whoever holds one of these makes set-up links: a new account comes with one, too.
+pub const MAKERS: &[&str] = &["users.update", "users.create"];
 
 /// Not `Debug`: whoever has the code can use the link.
 pub struct Link {
@@ -65,6 +67,42 @@ pub async fn revoke_setup(
     .bind(only_asked)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Ends every open link and invitation that this account made, so that none comes back with it.
+pub async fn revoke_made_by(change: &mut Change, maker: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE auth.setup_links SET revoked_at = now()
+          WHERE created_by = $1 AND used_at IS NULL AND revoked_at IS NULL",
+    )
+    .bind(maker)
+    .execute(&mut *change.db)
+    .await?;
+    let ended = sqlx::query_as(
+        "UPDATE auth.invitations SET revoked_at = now()
+          WHERE invited_by = $1 AND accepted_at IS NULL AND revoked_at IS NULL
+         RETURNING id, expires_at > now()",
+    )
+    .bind(maker)
+    .fetch_all(&mut *change.db)
+    .await?;
+    record_revoked(change, ended, json!({})).await
+}
+
+/// A row for each invitation that was still open.
+async fn record_revoked(
+    change: &mut Change,
+    ended: Vec<(Uuid, bool)>,
+    detail: Value,
+) -> Result<(), sqlx::Error> {
+    for (id, _) in ended.into_iter().filter(|(_, was_open)| *was_open) {
+        let target = id.to_string();
+        let target = ("invitation", target.as_str());
+        change
+            .record("invitation.revoked", target, detail.clone())
+            .await?;
+    }
     Ok(())
 }
 
@@ -166,7 +204,7 @@ pub async fn invite(
     if email_taken {
         return Err(Reason::EmailTaken.into());
     }
-    let replaced: Vec<(Uuid, bool)> = sqlx::query_as(
+    let replaced = sqlx::query_as(
         "UPDATE auth.invitations SET revoked_at = now()
           WHERE (email = $1 OR login = $2) AND accepted_at IS NULL AND revoked_at IS NULL
          RETURNING id, expires_at > now()",
@@ -175,15 +213,7 @@ pub async fn invite(
     .bind(&login)
     .fetch_all(&mut *change.db)
     .await?;
-    for (id, was_open) in replaced {
-        if was_open {
-            let id = id.to_string();
-            let detail = json!({ "replaced": true });
-            change
-                .record("invitation.revoked", ("invitation", &id), detail)
-                .await?;
-        }
-    }
+    record_revoked(change, replaced, json!({ "replaced": true })).await?;
     let (code, hash) = new_code()?;
     let (id, expires_at): (Uuid, OffsetDateTime) = sqlx::query_as(
         "INSERT INTO auth.invitations (code_hash, email, login, invited_by, expires_at)
@@ -264,13 +294,14 @@ async fn while_maker(
     Ok(Some(found))
 }
 
-/// `None`: there was never such a link.
+/// `None`: there was never such a link. One that was asked for on `/forgot` went to the address of the account, so it
+/// counts as made by whoever set that.
 pub async fn setup_by_code(
     db: &mut PgConnection,
     code: &str,
 ) -> Result<Option<Found>, sqlx::Error> {
     let found = sqlx::query_as(
-        "SELECT u.login, NULL AS email, l.created_by AS maker, u.credential_hash IS NOT NULL AS credentials_set,
+        "SELECT u.login, NULL AS email, coalesce(l.created_by, u.email_set_by) AS maker, u.credential_hash IS NOT NULL AS credentials_set,
                 u.google_sub IS NOT NULL AS google_linked,
                 ARRAY(SELECT p.permission_code FROM auth.user_roles r JOIN auth.role_permissions p USING (role_code)
                        WHERE r.user_id = u.id) AS gives,
@@ -282,8 +313,7 @@ pub async fn setup_by_code(
     .bind(sha256(code))
     .fetch_optional(&mut *db)
     .await?;
-    // A new account comes with a link, too.
-    while_maker(db, found, &["users.update", "users.create"]).await
+    while_maker(db, found, MAKERS).await
 }
 
 pub async fn invitation_by_code(
@@ -432,6 +462,7 @@ pub async fn accept(
         login: &login,
         display_name: &display_name,
         email: Some(&email),
+        email_set_by: None,
         hash,
         google_sub,
         roles: &roles,
@@ -483,8 +514,8 @@ pub async fn address_of(
     .await
 }
 
-/// A link that the person asked for, valid for one hour. `None`: the account has another address by now, or is not
-/// active.
+/// A link that the person asked for, valid for one hour. `None`: the account has another address by now, is not active,
+/// or somebody set the address who could not make this link.
 pub async fn forgotten(
     pool: &PgPool,
     user: Uuid,
@@ -498,6 +529,10 @@ pub async fn forgotten(
         return Ok(None);
     }
     let link = new_setup(&mut tx, user, None, 1).await?;
+    let found = setup_by_code(&mut tx, &link.code).await?;
+    if found.is_none_or(|found| found.state != "open") {
+        return Ok(None);
+    }
     tx.commit().await?;
     Ok(Some(link))
 }

@@ -30,16 +30,31 @@
   <section aria-labelledby="who">
     <h2 id="who">{{ i18n::tr("account.profile") }}</h2>
     <p class="fact"><span>{{ i18n::tr("sign_in.login") }}</span> <b>{{ user.person.login }}</b></p>
-    <p class="fact">
-      <span>{{ i18n::tr("invitation.email") }}</span>
-      {% if let Some(email) = user.email %}<b>{{ email }}</b>{% else %}{{ i18n::tr("account.no_email") }}{% endif %}
-    </p>
     <form method="post" action="/account/name">
       {% call back_field(return_to) %}{% endcall %}
       <label for="display_name">{{ i18n::tr("invitation.name") }}</label>
       <input class="input" id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="80" required>
       <button class="btn">{{ i18n::tr("account.save_name") }}</button>
     </form>
+  </section>
+
+  <section aria-labelledby="address">
+    <h2 id="address">{{ i18n::tr("invitation.email") }}</h2>
+    <p class="muted">{{ i18n::tr("account.email_note") }}</p>
+    {% if user.credentials_set || fresh %}
+    <form method="post" action="/account/email">
+      {% call back_field(return_to) %}{% endcall %}
+      <label for="email">{{ i18n::tr("invitation.email") }}</label>
+      <input class="input" id="email" name="email" type="email" value="{{ email }}" autocomplete="email" maxlength="254">
+      {% if user.credentials_set %}
+      {% call current_field("current_for_email", user.person.login) %}{% endcall %}
+      {% endif %}
+      <button class="btn">{{ i18n::tr("account.save_email") }}</button>
+    </form>
+    {% else %}
+    <p class="note">{% if let Some(email) = user.email %}<b>{{ email }}</b>{% else %}{{ i18n::tr("account.no_email") }}{% endif %}</p>
+    <p class="muted note">{{ i18n::tr("account.email_later") }}</p>
+    {% endif %}
   </section>
 
   <section aria-labelledby="credentials">

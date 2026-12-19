@@ -132,6 +132,7 @@ pub fn router(app: App) -> Router {
         .route("/forgot", get(forgot_page).post(forgot))
         .route("/account", get(account_page::page))
         .route("/account/name", post(account_page::rename))
+        .route("/account/email", post(account_page::change_email))
         .route("/account/credentials", post(account_page::change))
         .route("/account/sessions", post(account_page::end_others))
         .route("/v1/session/resume", get(session_api::resume))

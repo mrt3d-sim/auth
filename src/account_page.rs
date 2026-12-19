@@ -33,6 +33,7 @@ struct Account<'a> {
     frame: Frame,
     user: &'a users::User,
     display_name: &'a str,
+    email: &'a str,
     sessions: &'a [Listed],
     current: uuid::Uuid,
     return_to: Option<&'a str>,
@@ -136,6 +137,11 @@ async fn show(
             ..frame
         },
         display_name: typed_name.unwrap_or(&user.person.display_name),
+        email: visitor
+            .email
+            .as_deref()
+            .or(user.email.as_deref())
+            .unwrap_or_default(),
         user: &user,
         sessions: &sessions,
         current: actor.session,
@@ -305,6 +311,54 @@ pub async fn change(
         Some(_) => Redirect::to(&here(&visitor, &[])).into_response(),
         None => unavailable(&app, &visitor),
     }
+}
+
+/// Not `Debug`: it has the credentials.
+#[derive(Deserialize)]
+pub struct NewEmail {
+    email: String,
+    #[serde(default)]
+    current: String,
+    return_to: Option<String>,
+}
+
+/// With proof, because the address is a way to new credentials.
+pub async fn change_email(
+    State(app): State<App>,
+    mut visitor: Visitor,
+    headers: HeaderMap,
+    form: Result<Form<NewEmail>, FormRejection>,
+) -> Response {
+    let sent = match form {
+        Ok(Form(sent)) => sent,
+        Err(error) => return failed(&app, &visitor, error.status(), "bad_form"),
+    };
+    visitor.return_to = sent.return_to.and_then(|text| app.config.return_to(&text));
+    let again = [("problem", Some("renewed"))];
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    visitor.email = Some(sent.email.clone());
+    if let Err(refused) = prove(&app, &visitor, &headers, &actor, sent.current).await {
+        return refused;
+    }
+    let change = async {
+        let mut change = access::Change::begin(&app, actor.session).await?;
+        users::set_own_email(&mut change, &sent.email).await?;
+        change.commit().await
+    };
+    let (status, problem) = match judged(change).await {
+        None => return unavailable(&app, &visitor),
+        Some(Ok(())) => {
+            return Redirect::to(&here(&visitor, &[("done", Some("email"))])).into_response();
+        }
+        Some(Err(Reason::InvalidEmail)) => (StatusCode::UNPROCESSABLE_ENTITY, "email"),
+        Some(Err(Reason::EmailTaken)) => (StatusCode::CONFLICT, "email_taken"),
+        // The session ended in this moment; the page finds out.
+        Some(Err(_)) => return Redirect::to(&here(&visitor, &[])).into_response(),
+    };
+    show(&app, &visitor, &actor, status, None, Some(problem)).await
 }
 
 #[derive(Deserialize)]

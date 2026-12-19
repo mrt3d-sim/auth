@@ -820,3 +820,132 @@ async fn a_forgotten_account_gets_no_link_to_an_address_it_no_longer_has() {
     after.commit().await.unwrap();
     db.drop().await;
 }
+
+/// Presses the button on `/forgot`, waits until the work behind the answer is done, and counts the links ever made.
+async fn forgot(pool: &PgPool, browser: &mut Browser, name: &str) -> usize {
+    let lock = "SELECT pg_advisory_xact_lock(hashtext('auth.accounts'))";
+    let mut before = pool.begin().await.unwrap();
+    sqlx::query(lock).execute(&mut *before).await.unwrap();
+    let answer = browser.post("/forgot", &[("login", name)]).await;
+    assert_eq!(answer.location(), "/forgot?done=sent");
+    until_one_waits(pool).await;
+    before.commit().await.unwrap();
+    let mut after = pool.begin().await.unwrap();
+    sqlx::query(lock).execute(&mut *after).await.unwrap();
+    after.commit().await.unwrap();
+    let links = "SELECT id::text FROM auth.setup_links";
+    texts(pool, links).await.len()
+}
+
+/// Otherwise whoever gave an account its address gets the account, however much it may do by then.
+#[tokio::test]
+async fn no_link_goes_to_an_address_that_a_lesser_person_set() {
+    let Some((smtp, _)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = with_lena("lesser_address").await else {
+        return;
+    };
+    let app = app(&pool, &[("AUTH_SMTP_URL", &smtp)]);
+    let mut users = UserServiceClient::new(auth::grpc(app.clone()));
+    let user_id = id_of(&pool, "edi").await;
+    let set = |email: &str| UpdateUserRequest {
+        user_id: user_id.clone(),
+        display_name: "Edi".into(),
+        email: email.into(),
+    };
+    let edi = fresh("edi");
+    let request_of_lena = request(&app, "lena", set(&edi)).await;
+    users.update_user(request_of_lena).await.unwrap();
+
+    // While Lena could do the same herself, the address is as good as any.
+    // Each with a limiter of its own: this asks for more links than one name gets.
+    let visitor = || Browser::new(&router_with(&pool, &[("AUTH_SMTP_URL", &smtp)]));
+    assert_eq!(forgot(&pool, &mut visitor(), "edi").await, 1);
+    run(
+        &pool,
+        "UPDATE auth.setup_links SET code_hash = sha256('asked')",
+    )
+    .await
+    .unwrap();
+    assert_eq!(visitor().get("/setup/asked").await.status, 200);
+
+    // Not any more, also for the link that is on its way and for one that an owner makes.
+    for (change, back) in [PROMOTE_EDI, MORE_FOR_EDITORS, LENA_DISABLED, NO_UPDATES] {
+        run(&pool, change).await.unwrap();
+        assert_eq!(
+            forgot(&pool, &mut visitor(), "edi").await,
+            1,
+            "a link after {change}"
+        );
+        assert_eq!(visitor().get("/setup/asked").await.status, 410, "{change}");
+        run(&pool, back).await.unwrap();
+    }
+    run(&pool, PROMOTE_EDI.0).await.unwrap();
+    assert!(!setup_link(&app, "edi").await.email_sent);
+
+    // The person says that the address is right; or somebody sets one who could do all of it.
+    let mut browser = visitor();
+    browser.sign_in("edi", RIGHT).await;
+    let fields = [("email", &*edi), ("current", RIGHT)];
+    let answer = browser.post("/account/email", &fields).await;
+    assert_eq!(answer.location(), "/account?done=email");
+    assert_eq!(forgot(&pool, &mut visitor(), "edi").await, 3);
+    let request_of_olga = request(&app, "olga", set(&fresh("edi"))).await;
+    users.update_user(request_of_olga).await.unwrap();
+    assert_eq!(forgot(&pool, &mut visitor(), "edi").await, 4);
+    assert!(setup_link(&app, "edi").await.email_sent);
+
+    // An invitation went to the address itself, whoever made it.
+    let invited = invite_by(&app, "lena", &fresh("nia"), "nia").await;
+    let link = path(&invited.accept_url);
+    assert_eq!(choose(&mut visitor(), link, NEW).await.status, 303);
+    let promote = "INSERT INTO auth.user_roles (user_id, role_code) SELECT id, 'owner' FROM auth.users WHERE login = 'nia'";
+    run(&pool, promote).await.unwrap();
+    assert_eq!(forgot(&pool, &mut visitor(), "nia").await, 6);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn who_is_disabled_or_deleted_leaves_no_open_link_behind() {
+    let Some((db, pool, app)) = with_lena("left_behind").await else {
+        return;
+    };
+    let user_id = id_of(&pool, "lena").await;
+    let mut users = UserServiceClient::new(auth::grpc(app.clone()));
+    let open = "SELECT 'link' FROM auth.setup_links WHERE used_at IS NULL AND revoked_at IS NULL
+        UNION ALL SELECT 'invitation' FROM auth.invitations WHERE accepted_at IS NULL AND revoked_at IS NULL
+        ORDER BY 1";
+    let revoked = "SELECT u.login || ' ' || a.detail::text FROM auth.audit_log a JOIN auth.users u ON u.id = a.actor_id
+        WHERE a.action = 'invitation.revoked'";
+    // Those of others stay.
+    invite(&app, "other@example.org", "other").await;
+    setup_link(&app, "otto").await;
+    for (round, step) in ["disable", "delete"].into_iter().enumerate() {
+        let link = setup_link_by(&app, "lena", "edi").await;
+        let invited = invite_by(&app, "lena", "nia@example.org", "nia").await;
+        assert_eq!(texts(&pool, open).await.len(), 4);
+        let user_id = user_id.clone();
+        if step == "disable" {
+            let message = DisableUserRequest {
+                user_id: user_id.clone(),
+            };
+            let request_of_olga = request(&app, "olga", message).await;
+            users.disable_user(request_of_olga).await.unwrap();
+            let message = EnableUserRequest { user_id };
+            let request_of_olga = request(&app, "olga", message).await;
+            users.enable_user(request_of_olga).await.unwrap();
+        } else {
+            let message = DeleteUserRequest { user_id };
+            let request_of_olga = request(&app, "olga", message).await;
+            users.delete_user(request_of_olga).await.unwrap();
+        }
+        assert_eq!(texts(&pool, open).await, ["invitation", "link"], "{step}");
+        let mut browser = Browser::new(&auth::router(app.clone()));
+        for url in [&link.url, &invited.accept_url] {
+            assert_eq!(browser.get(path(url)).await.status, 410, "{step}");
+        }
+        assert_eq!(texts(&pool, revoked).await, vec!["olga {}"; round + 1]);
+    }
+    db.drop().await;
+}

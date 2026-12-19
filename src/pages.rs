@@ -40,6 +40,8 @@ pub struct Visitor {
     pub done: Option<&'static str>,
     /// A display name that a form could not save yet.
     pub name: Option<String>,
+    /// The same for an address. Never from the query, where it would stay in the history of the browser.
+    pub email: Option<String>,
 }
 
 impl Visitor {
@@ -82,6 +84,7 @@ impl Visitor {
                     let known = [
                         "sent",
                         "name",
+                        "email",
                         "credentials",
                         "sessions",
                         "google_linked",

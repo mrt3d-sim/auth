@@ -680,14 +680,18 @@ async fn an_invitation_needs_the_invited_address_and_then_first_credentials_are_
     .unwrap();
     let html = browser.get("/account").await.text;
     assert!(html.contains("Masuk lagi dengan Google") && !html.contains(r#"id="again""#));
+    assert!(html.contains("nia@example.org") && !html.contains(r#"id="email""#));
     let answer = browser.post("/account/credentials", &first).await;
     assert!(answer.status == 422 && answer.text.contains("lebih dari 15 menit"));
     for (path, fields) in [
         ("/account/google/unlink", &[][..]),
         ("/google/start", &LINK[..1]),
+        ("/account/email", &[("email", "new@example.org")]),
     ] {
         let answer = browser.post(path, fields).await;
         assert!(answer.status == 422 && answer.text.contains("lebih dari 15 menit"));
+        // The stored address and not the refused one.
+        assert!(answer.text.contains("<b>nia@example.org</b>"), "{path}");
     }
     let mut guess = first.to_vec();
     guess.push(("current", ""));
@@ -705,6 +709,10 @@ async fn an_invitation_needs_the_invited_address_and_then_first_credentials_are_
     assert_eq!(browser.get(&back).await.location(), account);
     let html = browser.get("/account").await.text;
     assert!(html.contains(r#"id="again""#) && !html.contains(r#"id="current""#));
+    assert!(html.contains(r#"id="email""#) && !html.contains(r#"name="current""#));
+    let address = [("email", "new@example.org")];
+    let answer = browser.post("/account/email", &address).await;
+    assert_eq!(answer.location(), "/account?done=email");
     let answer = browser.post("/account/credentials", &first).await;
     assert_eq!(answer.location(), "/account?done=credentials");
     assert_eq!(browser.state().await, "signed_in");

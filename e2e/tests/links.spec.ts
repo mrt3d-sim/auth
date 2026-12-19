@@ -57,6 +57,18 @@ for (const javaScriptEnabled of [true, false]) {
       await page.keyboard.press('Enter');
       await expect(page.getByRole('status')).toContainText('disimpan');
       await expect(page.locator('#display_name')).toHaveValue('Nia Baru');
+      // Another address, with the credentials in the same form.
+      await expect(page.locator('#email')).toHaveValue('nia@example.org');
+      await page.locator('#email').fill('nia.baru@example.org');
+      await page.locator('#current_for_email').fill(fresh());
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('alert')).toContainText('salah');
+      await expect(page.locator('#email')).toHaveValue('nia.baru@example.org');
+      await expect(page.locator('#current_for_email')).toHaveValue('');
+      await page.locator('#current_for_email').fill(first);
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('status')).toContainText('Alamat e-mail disimpan');
+      await expect(page.locator('#email')).toHaveValue('nia.baru@example.org');
       await page.getByRole('button', { name: 'Akhiri sesi lain' }).click();
       await expect(page.locator('.sessions li')).toHaveCount(1);
       await phone.goto('/account');
