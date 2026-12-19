@@ -4,7 +4,13 @@ use lapin::uri::AMQPUri;
 use sqlx::postgres::PgConnectOptions;
 use url::Url;
 
-use crate::{events, keys::SigningKey, mail::Mailer, return_to};
+use crate::{
+    events,
+    google::{self, Client},
+    keys::SigningKey,
+    mail::Mailer,
+    return_to,
+};
 
 /// Not `Debug` on purpose: the connection options hold the DSN, which must never reach a log. The same is true of the
 /// signing keys.
@@ -29,6 +35,8 @@ pub struct Config {
     pub mailer: Option<Mailer>,
     /// `None`: no events.
     pub amqp: Option<AMQPUri>,
+    /// `None`: no sign-in with Google.
+    pub google: Option<Client>,
     /// Where a key that the service made survives a restart. The image sets it.
     pub key_file: Option<PathBuf>,
 }
@@ -91,6 +99,24 @@ impl Config {
                 events::address(&url).ok_or("AUTH_AMQP_URL must be like amqp://rabbitmq:5672/")
             })
             .transpose()?;
+        let issuer = or("AUTH_GOOGLE_ISSUER", "https://accounts.google.com");
+        if !is_origin(&issuer) || !Url::parse(&issuer).is_ok_and(|url| google::is_safe(&url)) {
+            return Err(
+                "AUTH_GOOGLE_ISSUER must be an origin with https, or with http on localhost",
+            );
+        }
+        let google = match (
+            value("AUTH_GOOGLE_CLIENT_ID"),
+            value("AUTH_GOOGLE_CLIENT_KEY"),
+        ) {
+            (Some(id), Some(key)) => Some(Client { id, key, issuer }),
+            (None, None) => None,
+            _ => {
+                return Err(
+                    "AUTH_GOOGLE_CLIENT_ID and AUTH_GOOGLE_CLIENT_KEY belong together: set both or none",
+                );
+            }
+        };
         let address = |name, default| or(name, default).parse().ok();
         Ok(Self {
             postgres: dsn
@@ -110,6 +136,7 @@ impl Config {
             )?,
             mailer,
             amqp,
+            google,
             key_file: value("AUTH_KEY_FILE").map(PathBuf::from),
             public_origin,
             allowed_origins,
@@ -184,6 +211,9 @@ mod tests {
             "AUTH_SMTP_URL",
             "AUTH_MAIL_FROM",
             "AUTH_AMQP_URL",
+            "AUTH_GOOGLE_CLIENT_ID",
+            "AUTH_GOOGLE_CLIENT_KEY",
+            "AUTH_GOOGLE_ISSUER",
         ];
         for variables in [vec![], names.map(|name| (name, "")).to_vec()] {
             let config = config(&variables).ok().unwrap();
@@ -192,7 +222,7 @@ mod tests {
             assert_eq!(config.grpc_addr.to_string(), "0.0.0.0:9083");
             assert_eq!(config.public_origin, "http://localhost:8083");
             assert!(config.key_file.is_none() && config.mailer.is_none());
-            assert!(config.amqp.is_none());
+            assert!(config.amqp.is_none() && config.google.is_none());
             assert_eq!(
                 config.allowed_origins,
                 [
@@ -227,12 +257,15 @@ mod tests {
             ("AUTH_COOKIE_DOMAIN", "example.org"),
             ("AUTH_SIGNING_KEY", &key),
             ("AUTH_SIGNING_KEY_PREVIOUS", &key),
+            ("AUTH_GOOGLE_CLIENT_ID", "id"),
+            ("AUTH_GOOGLE_CLIENT_KEY", "key"),
         ])
         .unwrap_or_else(|error| panic!("{error}"));
         assert!(config.https());
         assert_eq!(config.allowed_origins[1], "https://app.example.org");
         assert_eq!(config.home_url.as_str(), "https://app.example.org/");
         assert!(config.signing_key.is_some() && config.previous_key.is_some());
+        assert_eq!(config.google.unwrap().issuer, "https://accounts.google.com");
     }
 
     /// `Debug` would put the keys and the DSN into a log one day.
@@ -256,6 +289,12 @@ mod tests {
         const { assert!(!Is::<crate::link_pages::NewCredentials>::DEBUG) };
         const { assert!(!Is::<crate::account_page::Change>::DEBUG) };
         const { assert!(!Is::<Mailer>::DEBUG) };
+        const { assert!(!Is::<Client>::DEBUG) };
+        const { assert!(!Is::<google::Google>::DEBUG) };
+        const { assert!(!Is::<google::Flow>::DEBUG) };
+        const { assert!(!Is::<google::Intent>::DEBUG) };
+        const { assert!(!Is::<google::Identity>::DEBUG) };
+        const { assert!(!Is::<crate::google_pages::CameBack>::DEBUG) };
     }
 
     #[test]
@@ -316,6 +355,18 @@ mod tests {
             ),
             ("AUTH_MAIL_FROM", &["nobody", "a@b@c"]),
             ("AUTH_SIGNING_KEY_PREVIOUS", &["x"]),
+            // One without the other.
+            ("AUTH_GOOGLE_CLIENT_ID", &["id"]),
+            (
+                "AUTH_GOOGLE_ISSUER",
+                &[
+                    "accounts.google.com",
+                    "http://accounts.google.com",
+                    "http://localhost.example.org",
+                    "http://localhost@example.org",
+                    "https://accounts.google.com/",
+                ],
+            ),
         ] {
             for value in values {
                 let error = config(&[(name, value)]).err();

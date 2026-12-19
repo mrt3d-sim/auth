@@ -1,6 +1,7 @@
 //! Accounts: who a person is, what they may do, and what the command line can change. The modules below hold what an
 //! administrator changes.
 
+pub mod linked;
 pub mod links;
 pub mod roles;
 pub mod users;
@@ -147,6 +148,7 @@ pub async fn create(
             display_name: &display_name,
             email: email.as_deref(),
             hash: Some(&hash),
+            google_sub: None,
             roles: &roles,
         };
         let id = insert(&mut tx, row, None).await?;
@@ -168,23 +170,26 @@ struct Row<'a> {
     email: Option<&'a str>,
     /// `None`: the person opens a set-up link first.
     hash: Option<&'a str>,
+    google_sub: Option<&'a str>,
     roles: &'a [String],
 }
 
-/// Adds the account with its roles; the audit row is for the caller. Only `LoginTaken` and `EmailTaken` are refusals.
+/// Adds the account with its roles; the audit row is for the caller. The refusals are
+/// `LoginTaken`, `EmailTaken` and a Google account that is taken.
 async fn insert(
     db: &mut PgConnection,
     row: Row<'_>,
     assigned_by: Option<Uuid>,
 ) -> Result<Uuid, Refusal> {
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO auth.users (login, display_name, email, credential_hash)
-         VALUES ($1, $2, $3, $4) RETURNING id",
+        "INSERT INTO auth.users (login, display_name, email, credential_hash, google_sub)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
     .bind(row.login)
     .bind(row.display_name)
     .bind(row.email)
     .bind(row.hash)
+    .bind(row.google_sub)
     .fetch_one(&mut *db)
     .await?;
     sqlx::query(
@@ -256,12 +261,13 @@ async fn replace_credentials(
     audit::record(db, actor, "user.credentials_changed", target, json!({})).await
 }
 
-/// New credentials that a person chose while signed in, and knew the old ones for. Every session ends; the browser in
-/// front of them gets the new one. `None`: the old ones changed since they were checked.
+/// New credentials that a person chose while signed in, and knew the old ones for. `old_hash`: `None` when there were
+/// none. Every session ends; the browser in front of them gets the new one. `None`: the old ones changed since they
+/// were checked.
 pub async fn change_credentials(
     app: &App,
     session: Uuid,
-    old_hash: &str,
+    old_hash: Option<&str>,
     new_hash: &str,
     user_agent: Option<&str>,
 ) -> Result<Option<Session>, Refusal> {

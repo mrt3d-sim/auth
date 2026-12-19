@@ -17,6 +17,11 @@
     {% endif %}
     {% include "new_credentials.html" %}
     <button class="btn btn-primary">{{ i18n::tr(format!("{}.submit", self.kind)) }}</button>
+    {% if let Some(code) = google %}
+    {# In the same form, so that a name that was typed goes along. #}
+    <input type="hidden" name="code" value="{{ code }}">
+    <button class="btn" name="intent" value="{{ kind }}" formaction="/google/start" formnovalidate>{{ i18n::tr("google.sign_in") }}</button>
+    {% endif %}
   </form>
   {% if email.is_none() %}<p class="muted foot">{{ i18n::tr("setup.note") }}</p>{% endif %}
 </div>

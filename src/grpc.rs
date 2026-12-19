@@ -55,6 +55,8 @@ impl Reason {
             Self::UnknownRole => (Code::InvalidArgument, "unknown_role"),
             Self::UnknownPermission => (Code::InvalidArgument, "unknown_permission"),
             Self::NoRole => (Code::InvalidArgument, "no_role"),
+            // No call links a Google account.
+            Self::Google(problem) => (Code::FailedPrecondition, problem),
         }
     }
 }

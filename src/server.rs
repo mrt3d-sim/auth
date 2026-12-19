@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, Request, State},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
@@ -20,6 +20,8 @@ use crate::{
     account_page, assets,
     config::Config,
     events::Events,
+    google::Google,
+    google_pages::{self, CALLBACK},
     keys::Keys,
     limit::Limiter,
     link_pages::{
@@ -52,17 +54,22 @@ pub struct App {
     pub keys: Arc<Keys>,
     pub limiter: Arc<Limiter>,
     pub events: Events,
+    /// `None`: there is no button, and the routes do not exist.
+    pub google: Option<Arc<Google>>,
 }
 
 impl App {
     pub fn new(pool: PgPool, mut config: Config, keys: Keys) -> Self {
         let events = Events::start(config.amqp.take());
+        let callback = config.page(CALLBACK);
+        let google = config.google.take();
         Self {
             pool,
             config: Arc::new(config),
             keys: Arc::new(keys),
             limiter: Arc::new(Limiter::default()),
             events,
+            google: google.map(|client| Arc::new(Google::new(client, callback))),
         }
     }
 }
@@ -105,6 +112,13 @@ pub fn router(app: App) -> Router {
             app.clone(),
             session_api::allow_apps,
         ));
+    let with_google = app.google.clone().map_or_else(Router::new, |google| {
+        Router::new()
+            .route("/google/start", post(google_pages::start))
+            .route(CALLBACK, get(google_pages::callback))
+            .route("/account/google/unlink", post(google_pages::unlink))
+            .layer(Extension(google))
+    });
     Router::new()
         .route("/", get(Redirect::to("/sign-in")))
         .route("/healthz", get(healthz))
@@ -123,6 +137,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/session/resume", get(session_api::resume))
         .route("/v1/session/sign-out", post(session_api::sign_out))
         .merge(for_scripts)
+        .merge(with_google)
         .fallback(pages::not_found)
         .layer(DefaultBodyLimit::max(8 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), known_origin))

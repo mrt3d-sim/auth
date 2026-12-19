@@ -6,11 +6,12 @@ use sqlx::{AssertSqlSafe, PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Row, Slice, created, insert, normal_email, normal_login};
+use super::{Row, Slice, created, insert, linked, normal_email, normal_login};
 use crate::{
     access::{self, Actor, Change, Reason, Refusal},
     audit,
-    session::{self, Session, new_code, sha256},
+    google::Identity,
+    session::{self, Session, Which, new_code, sha256},
 };
 
 /// A link that an administrator made.
@@ -271,13 +272,32 @@ pub async fn invitation_by_code(
         .await
 }
 
-/// Uses a set-up link up: new credentials, no older session, and a first new one. `None`: it was not open any more.
+/// What a person chose on the page of a link to sign in with from now on.
+#[derive(Clone, Copy)]
+pub enum Way<'a> {
+    /// The hash.
+    Credentials(&'a str),
+    Google(&'a Identity),
+}
+
+impl Way<'_> {
+    /// How the first session was opened.
+    fn method(&self) -> &'static str {
+        match self {
+            Self::Credentials(_) => "link",
+            Self::Google(_) => "google",
+        }
+    }
+}
+
+/// Uses a set-up link up: new credentials or another Google account, no older session, and a first new one. `None`: it
+/// was not open any more.
 pub async fn set_up(
     pool: &PgPool,
     code: &str,
-    hash: &str,
+    way: Way<'_>,
     user_agent: Option<&str>,
-) -> Result<Option<Session>, sqlx::Error> {
+) -> Result<Option<Session>, Refusal> {
     let mut tx = access::begin(pool).await?;
     let user: Option<Uuid> = sqlx::query_scalar(
         "UPDATE auth.setup_links l SET used_at = now() FROM auth.users u
@@ -288,21 +308,30 @@ pub async fn set_up(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(user) = user else { return Ok(None) };
-    super::replace_credentials(&mut tx, user, hash, Some(user)).await?;
-    let session = session::open(&mut tx, user, None, "link", user_agent).await?;
+    match way {
+        Way::Credentials(hash) => {
+            super::replace_credentials(&mut tx, user, hash, Some(user)).await?;
+        }
+        Way::Google(identity) => {
+            linked::set(&mut tx, user, Some(&identity.sub)).await?;
+            session::revoke(&mut tx, user, Which::All, "credentials_changed").await?;
+            revoke_setup(&mut tx, user, false).await?;
+        }
+    }
+    let session = session::open(&mut tx, user, None, way.method(), user_agent).await?;
     tx.commit().await?;
     Ok(session)
 }
 
-/// Uses an invitation up: the account, its roles and a first session. `None`: it was not open any more.
+/// Uses an invitation up: the account, its roles and a first session. `display_name`: empty for the username. `None`: it
+/// was not open any more.
 pub async fn accept(
     pool: &PgPool,
     code: &str,
     display_name: &str,
-    hash: &str,
+    way: Way<'_>,
     user_agent: Option<&str>,
 ) -> Result<Option<Session>, Refusal> {
-    let display_name = super::normal_name(display_name).ok_or(Reason::InvalidDisplayName)?;
     let mut tx = access::begin(pool).await?;
     let invitation: Option<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, email, login, invited_by FROM auth.invitations WHERE code_hash = $1",
@@ -312,6 +341,18 @@ pub async fn accept(
     .await?;
     let Some((id, email, login, invited_by)) = invitation else {
         return Ok(None);
+    };
+    let display_name = match display_name {
+        "" => login.clone(),
+        name => super::normal_name(name).ok_or(Reason::InvalidDisplayName)?,
+    };
+    let (hash, google_sub) = match way {
+        Way::Credentials(hash) => (Some(hash), None),
+        // Otherwise whoever sees the link could put any Google account behind it.
+        Way::Google(identity) if identity.email.as_ref() != Some(&email) => {
+            return Err(Reason::Google("google_email").into());
+        }
+        Way::Google(identity) => (None, Some(&*identity.sub)),
     };
     let roles: Vec<String> = sqlx::query_scalar(
         "SELECT role_code FROM auth.invitation_roles WHERE invitation_id = $1 ORDER BY 1",
@@ -323,7 +364,8 @@ pub async fn accept(
         login: &login,
         display_name: &display_name,
         email: Some(&email),
-        hash: Some(hash),
+        hash,
+        google_sub,
         roles: &roles,
     };
     let user = insert(&mut tx, row, invited_by).await?;
@@ -341,6 +383,9 @@ pub async fn accept(
     }
     let detail = json!({ "roles": roles, "invitation": id });
     created(&mut tx, Some(user), user, detail).await?;
+    if google_sub.is_some() {
+        linked::record(&mut tx, user, true).await?;
+    }
     let target = id.to_string();
     let target = Some(("invitation", target.as_str()));
     audit::record(
@@ -351,7 +396,7 @@ pub async fn accept(
         json!({}),
     )
     .await?;
-    let session = session::open(&mut tx, user, None, "link", user_agent).await?;
+    let session = session::open(&mut tx, user, None, way.method(), user_agent).await?;
     tx.commit().await?;
     Ok(session)
 }

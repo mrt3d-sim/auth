@@ -368,7 +368,7 @@ main {
   flex: 1;
   display: grid;
   /* A little above the middle, where the eye looks for it. */
-  grid-template-rows: minmax(var(--space-5), 2fr) auto minmax(var(--space-5), 3fr);
+  grid-template-rows: minmax(var(--space-4), 2fr) auto minmax(var(--space-4), 3fr);
   justify-items: center;
   padding: 0 var(--space-4) 32px;
 }
@@ -451,6 +451,11 @@ label {
 
 form .btn {
   margin-top: var(--space-2);
+}
+
+/* Another way in, as wide as the first. */
+.other-way {
+  margin-top: var(--space-1);
 }
 
 /* The help below a field belongs to it. */

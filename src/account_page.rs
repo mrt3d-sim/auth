@@ -39,6 +39,11 @@ struct Account<'a> {
     back: &'a str,
     done: Option<&'a str>,
     problem: Option<&'a str>,
+    google: bool,
+    /// An account without own credentials may choose them now.
+    fresh: bool,
+    /// This page, for the way through Google and back.
+    again: String,
 }
 
 /// The browser and the system of a session, as well as a `User-Agent` tells. Names of products need no translation.
@@ -81,7 +86,7 @@ fn here(visitor: &Visitor, parameters: &[(&str, Option<&str>)]) -> String {
 }
 
 /// The person, or the way to become signed in and come back. `form`: what a refused form leaves in the address.
-async fn who(
+pub async fn who(
     app: &App,
     visitor: &Visitor,
     headers: &HeaderMap,
@@ -98,6 +103,13 @@ async fn who(
     Err(Redirect::to(&to).into_response())
 }
 
+/// Back here by way of a new access token, because the change made the old one useless.
+pub fn renewed(app: &App, visitor: &Visitor, done: &str) -> Response {
+    let back = app.config.page(&here(visitor, &[("done", Some(done))]));
+    let to = address("/v1/session/resume", &[("return_to", Some(&back))]);
+    Redirect::to(&to).into_response()
+}
+
 async fn show(
     app: &App,
     visitor: &Visitor,
@@ -110,9 +122,10 @@ async fn show(
         let mut db = app.pool.acquire().await?;
         let id = actor.person.id;
         let user = users::get(&mut db, actor, &id.to_string()).await?;
-        Ok((user, session::list(&mut *db, id).await?))
+        let fresh = session::fresh_from_google(&mut *db, actor.session).await?;
+        Ok((user, session::list(&mut *db, id).await?, fresh))
     };
-    let Some(Ok((user, sessions))) = judged(read).await else {
+    let Some(Ok((user, sessions, fresh))) = judged(read).await else {
         return unavailable(app, visitor);
     };
     let start = start_page(app, &actor.person).as_str();
@@ -130,6 +143,9 @@ async fn show(
         back: visitor.return_to().unwrap_or(start),
         done: visitor.done,
         problem,
+        google: app.google.is_some(),
+        fresh,
+        again: app.config.page(&here(visitor, &[])),
     })
 }
 
@@ -194,10 +210,49 @@ pub async fn rename(
 /// Not `Debug`: it has both passwords.
 #[derive(Deserialize)]
 pub struct Change {
+    /// Missing when the account has no credentials yet.
+    #[serde(default)]
     current: String,
     password: String,
     again: String,
     return_to: Option<String>,
+}
+
+/// Asks for the credentials of now before they change.
+async fn knows(
+    app: &App,
+    visitor: &Visitor,
+    headers: &HeaderMap,
+    actor: &Actor,
+    current: String,
+    stored: &Option<String>,
+) -> Result<(), Response> {
+    let refuse =
+        async |status, problem| Err(show(app, visitor, actor, status, None, Some(problem)).await);
+    // The same allowance as on the sign-in page: an open session is no way to guess faster.
+    let login = &actor.person.login;
+    let sent_device = cookies::read(headers, cookies::device_name(&app.config));
+    let right_device = stored.as_deref().map(device);
+    let known_device =
+        right_device.is_some() && right_device.as_deref().map(sha256) == sent_device.map(sha256);
+    let user = actor.person.id.to_string();
+    if let Taken::No { first } = app.limiter.take(login, known_device) {
+        tracing::warn!(user, outcome = "limit", "change of credentials refused");
+        if first && answer(throttled(app, Some(&user))).await.is_none() {
+            return Err(unavailable(app, visitor));
+        }
+        return refuse(StatusCode::TOO_MANY_REQUESTS, "limit").await;
+    }
+    if !hash::verify(current, stored.clone()).await {
+        tracing::warn!(
+            user,
+            outcome = "credentials",
+            "change of credentials refused"
+        );
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "current").await;
+    }
+    app.limiter.give_back(login, known_device);
+    Ok(())
 }
 
 pub async fn change(
@@ -227,29 +282,18 @@ pub async fn change(
     let Some(stored): Option<Option<String>> = answer(stored.fetch_one(&app.pool)).await else {
         return unavailable(&app, &visitor);
     };
-    // The same allowance as on the sign-in page: an open session is no way to guess faster.
-    let login = &actor.person.login;
-    let sent_device = cookies::read(&headers, cookies::device_name(&app.config));
-    let right_device = stored.as_deref().map(device);
-    let known_device =
-        right_device.is_some() && right_device.as_deref().map(sha256) == sent_device.map(sha256);
-    let user = id.to_string();
-    if let Taken::No { first } = app.limiter.take(login, known_device) {
-        tracing::warn!(user, outcome = "limit", "change of credentials refused");
-        if first && answer(throttled(&app, Some(&user))).await.is_none() {
-            return unavailable(&app, &visitor);
+    if stored.is_none() {
+        // Nothing to ask for, so Google has to have said a moment ago who this is.
+        match answer(session::fresh_from_google(&app.pool, actor.session)).await {
+            None => return unavailable(&app, &visitor),
+            Some(false) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, "google_again").await,
+            Some(true) => {}
         }
-        return refuse(StatusCode::TOO_MANY_REQUESTS, "limit").await;
+    } else if let Err(refused) =
+        knows(&app, &visitor, &headers, &actor, sent.current, &stored).await
+    {
+        return refused;
     }
-    if !hash::verify(sent.current, stored.clone()).await {
-        tracing::warn!(
-            user,
-            outcome = "credentials",
-            "change of credentials refused"
-        );
-        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "current").await;
-    }
-    app.limiter.give_back(login, known_device);
     let hash = match hash::create(sent.password).await {
         Ok(hash) => hash,
         Err(error) => {
@@ -257,13 +301,13 @@ pub async fn change(
             return internal(&app, &visitor);
         }
     };
-    let old = stored.unwrap_or_default();
     let agent = user_agent(&headers);
-    let changed = accounts::change_credentials(&app, actor.session, &old, &hash, agent);
+    let changed =
+        accounts::change_credentials(&app, actor.session, stored.as_deref(), &hash, agent);
     match judged(changed).await {
         Some(Ok(Some(session))) => {
             let to = here(&visitor, &[("done", Some("credentials"))]);
-            signed_in(&app, &visitor, &session, &hash, Some(&to))
+            signed_in(&app, &visitor, &session, Some(&hash), Some(&to))
         }
         Some(_) => Redirect::to(&here(&visitor, &[])).into_response(),
         None => unavailable(&app, &visitor),
@@ -272,7 +316,7 @@ pub async fn change(
 
 #[derive(Deserialize)]
 pub struct Back {
-    return_to: Option<String>,
+    pub return_to: Option<String>,
 }
 
 /// Every session but the one of this browser.

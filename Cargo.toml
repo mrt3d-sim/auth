@@ -29,7 +29,8 @@ tonic = { version = "=0.14.11", default-features = false, features = ["codegen",
 tonic-prost = "=0.14.11"
 tracing = "=0.1.45"
 tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["fmt"] }
-url = "=2.5.9"
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls"] }
+url = { version = "=2.5.9", features = ["serde"] }
 uuid = { version = "=1.29.3", features = ["serde", "v4"] }
 
 [build-dependencies]
@@ -37,6 +38,7 @@ protox = "=0.10.0"
 tonic-prost-build = { version = "=0.14.11", default-features = false }
 
 [dev-dependencies]
+aws-lc-rs = "=1.20.0"
 jsonschema = { version = "=0.66.1", default-features = false }
 serde-saphyr = "=3.1.0"
 tokio = { version = "=1.54.2", features = ["test-util"] }
@@ -48,6 +50,10 @@ debug = "line-tables-only"
 
 # One hash would take seconds in a debug build.
 [profile.dev.package.argon2]
+opt-level = 3
+
+# The same for a key pair of the provider that the tests start.
+[profile.dev.package.aws-lc-sys]
 opt-level = 3
 
 [profile.release]

@@ -38,7 +38,7 @@ pub struct Visitor {
     pub problem: Option<&'static str>,
     /// What just worked, after a form.
     pub done: Option<&'static str>,
-    /// A display name that a form of the account page could not save yet.
+    /// A display name that a form could not save yet.
     pub name: Option<String>,
 }
 
@@ -62,11 +62,31 @@ impl Visitor {
                 }
                 "return_to" => visitor.return_to = app.config.return_to(&value),
                 "problem" => {
-                    let known = ["limit", "ended", "renewed"];
+                    let known = [
+                        "limit",
+                        "ended",
+                        "renewed",
+                        "name",
+                        "google_again",
+                        "google_cancelled",
+                        "google_email",
+                        "google_failed",
+                        "google_last",
+                        "google_second",
+                        "google_taken",
+                        "google_unknown",
+                    ];
                     visitor.problem = known.into_iter().find(|known| *known == value);
                 }
                 "done" => {
-                    let known = ["sent", "name", "credentials", "sessions"];
+                    let known = [
+                        "sent",
+                        "name",
+                        "credentials",
+                        "sessions",
+                        "google_linked",
+                        "google_unlinked",
+                    ];
                     visitor.done = known.into_iter().find(|known| *known == value);
                 }
                 "name" => visitor.name = Some(value.into_owned()),
@@ -144,11 +164,14 @@ pub fn render<T: Template>(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    // A browser checks every redirect after a form, so the apps are in `form-action` (decision 235).
-    let apps = app.config.allowed_origins.join(" ");
+    // A browser checks every redirect after a form, so the apps are in `form-action`, and Google (decision 235).
+    let google = app.google.iter().map(|google| google.origin());
+    let others = app.config.allowed_origins.iter().map(String::as_str);
+    let others: Vec<_> = others.chain(google).collect();
+    let others = others.join(" ");
     let policy = format!(
         "default-src 'none'; script-src 'self' 'nonce-{nonce}'; style-src 'self'; font-src 'self'; \
-         img-src 'self'; form-action 'self' {apps}; frame-ancestors 'none'; base-uri 'none'"
+         img-src 'self'; form-action 'self' {others}; frame-ancestors 'none'; base-uri 'none'"
     );
     let mut response = (status, Html(html)).into_response();
     let mut set = |name: HeaderName, value: &str| {
@@ -172,6 +195,7 @@ struct SignIn<'a> {
     login: &'a str,
     problem: Option<&'a str>,
     forgot: String,
+    google: bool,
 }
 
 fn show_sign_in(
@@ -187,6 +211,7 @@ fn show_sign_in(
         login,
         problem,
         forgot: address("/forgot", &[("return_to", visitor.return_to())]),
+        google: app.google.is_some(),
     })
 }
 
@@ -236,18 +261,21 @@ pub fn user_agent(headers: &HeaderMap) -> Option<&str> {
     value.and_then(|value| value.to_str().ok())
 }
 
-/// Sends a person with a new session on: `to`, or where they came from, or their start page.
+/// Sends a person with a new session on: `to`, or where they came from, or their start page. `hash`: of the credentials
+/// that were used, if any.
 pub fn signed_in(
     app: &App,
     visitor: &Visitor,
     session: &Session,
-    hash: &str,
+    hash: Option<&str>,
     to: Option<&str>,
 ) -> Response {
     let start = start_page(app, &session.person).as_str();
     let to = to.or(visitor.return_to()).unwrap_or(start);
     let mut response = Redirect::to(to).into_response();
-    cookies::set_device(&mut response, &app.config, &device(hash));
+    if let Some(hash) = hash {
+        cookies::set_device(&mut response, &app.config, &device(hash));
+    }
     with_session(app, session, response).unwrap_or_else(|| internal(app, visitor))
 }
 
@@ -318,7 +346,7 @@ pub async fn sign_in(
     };
     app.limiter.give_back(&login, known_device);
     tracing::info!(user = log_user, outcome = "signed_in", "signed in");
-    signed_in(&app, &visitor, &session, &stored, None)
+    signed_in(&app, &visitor, &session, Some(&stored), None)
 }
 
 /// Only the first refusal in a row, so that an attack cannot fill the audit log.

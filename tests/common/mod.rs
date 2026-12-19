@@ -1,5 +1,7 @@
 #![allow(dead_code)] // Every test file uses another part of this one.
 
+pub mod provider;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,

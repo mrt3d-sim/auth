@@ -41,6 +41,8 @@ pub enum Reason {
     UnknownRole,
     UnknownPermission,
     NoRole,
+    /// Only on the pages of this service, so not in the contract; a key under `problem.` of the catalogs.
+    Google(&'static str),
 }
 
 #[derive(Debug)]
@@ -65,6 +67,7 @@ impl From<sqlx::Error> for Refusal {
             Some("last_owner") => Self::Rule(Reason::LastOwner),
             Some("users_login_key") => Self::Rule(Reason::LoginTaken),
             Some("users_email_key") => Self::Rule(Reason::EmailTaken),
+            Some("users_google_sub_key") => Self::Rule(Reason::Google("google_taken")),
             Some("roles_pkey") => Self::Rule(Reason::CodeTaken),
             _ => Self::Database(error),
         }

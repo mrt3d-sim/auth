@@ -138,7 +138,7 @@ async fn changes_the_name_the_credentials_and_the_sessions_of_oneself() {
             .get("/account?done=credentials")
             .await
             .text
-            .contains("Kata sandi diganti")
+            .contains("Kata sandi baru disimpan")
     );
     assert_eq!(
         (laptop.state().await, phone.state().await),

@@ -15,7 +15,7 @@ use crate::{
     access::Reason,
     accounts::{
         self,
-        links::{self, Found},
+        links::{self, Found, Way},
     },
     answer, hash,
     i18n::{self, Lang},
@@ -23,8 +23,7 @@ use crate::{
     log::spawn,
     mail::{IN_THE_BACKGROUND, Letter},
     pages::{
-        Frame, HEAD_SCRIPT, Visitor, failed, internal, not_found, render, signed_in, unavailable,
-        user_agent,
+        Frame, HEAD_SCRIPT, Visitor, failed, internal, render, signed_in, unavailable, user_agent,
     },
     session::Session,
     session_api::address,
@@ -53,12 +52,14 @@ struct OpenLink<'a> {
     email: Option<&'a str>,
     display_name: &'a str,
     problem: Option<&'a str>,
+    /// The code of the link, when the page has a button for Google.
+    google: Option<&'a str>,
 }
 
 fn show(
     app: &App,
     visitor: &Visitor,
-    kind: &'static str,
+    (kind, code): (&'static str, &str),
     found: &Found,
     status: StatusCode,
     display_name: &str,
@@ -72,6 +73,7 @@ fn show(
             email: found.email.as_deref(),
             display_name,
             problem,
+            google: app.google.is_some().then_some(code),
         }
     })
 }
@@ -88,14 +90,29 @@ async fn find(app: &App, kind: &str, code: &str) -> Option<Option<Found>> {
     }
 }
 
+/// The link, or the page that says why there is none.
+pub async fn still_open(
+    app: &App,
+    visitor: &Visitor,
+    kind: &str,
+    code: &str,
+) -> Result<Found, Response> {
+    match find(app, kind, code).await {
+        None => Err(unavailable(app, visitor)),
+        Some(None) => Err(failed(app, visitor, StatusCode::NOT_FOUND, "not_found")),
+        Some(Some(found)) if found.state == "open" => Ok(found),
+        Some(Some(found)) => Err(over(app, visitor, &found.state)),
+    }
+}
+
 async fn open_page(app: App, visitor: Visitor, kind: &'static str, code: &str) -> Response {
-    match find(&app, kind, code).await {
-        None => unavailable(&app, &visitor),
-        Some(None) => not_found(State(app), visitor).await,
-        Some(Some(found)) if found.state == "open" => {
-            show(&app, &visitor, kind, &found, StatusCode::OK, "", None)
+    match still_open(&app, &visitor, kind, code).await {
+        Ok(found) => {
+            let name = visitor.name.as_deref().unwrap_or_default();
+            let (link, status) = ((kind, code), StatusCode::OK);
+            show(&app, &visitor, link, &found, status, name, visitor.problem)
         }
-        Some(Some(found)) => over(&app, &visitor, &found.state),
+        Err(instead) => instead,
     }
 }
 
@@ -161,11 +178,9 @@ async fn use_link(
         Err(error) => return failed(&app, &visitor, error.status(), "bad_form"),
     };
     // Looked up first: an unknown code must not cost a hash.
-    let found = match find(&app, kind, code).await {
-        None => return unavailable(&app, &visitor),
-        Some(None) => return not_found(State(app), visitor).await,
-        Some(Some(found)) if found.state != "open" => return over(&app, &visitor, &found.state),
-        Some(Some(found)) => found,
+    let found = match still_open(&app, &visitor, kind, code).await {
+        Ok(found) => found,
+        Err(instead) => return instead,
     };
     let wrong_name = kind == "invitation" && accounts::normal_name(&sent.display_name).is_none();
     let problem = wrong_name
@@ -174,7 +189,7 @@ async fn use_link(
     if problem.is_some() {
         let status = StatusCode::UNPROCESSABLE_ENTITY;
         let name = &sent.display_name;
-        return show(&app, &visitor, kind, &found, status, name, problem);
+        return show(&app, &visitor, (kind, code), &found, status, name, problem);
     }
     let hash = match hash::create(sent.password).await {
         Ok(hash) => hash,
@@ -184,15 +199,13 @@ async fn use_link(
         }
     };
     let agent = user_agent(headers);
+    let way = Way::Credentials(&hash);
     let used: Option<Result<Option<Session>, Reason>> = match kind {
         "invitation" => {
             let name = &sent.display_name;
-            judged(links::accept(&app.pool, code, name, &hash, agent)).await
+            judged(links::accept(&app.pool, code, name, way, agent)).await
         }
-        _ => {
-            let used = links::set_up(&app.pool, code, &hash, agent);
-            answer(used).await.map(Ok)
-        }
+        _ => judged(links::set_up(&app.pool, code, way, agent)).await,
     };
     let route = if kind == "invitation" {
         INVITATION
@@ -204,7 +217,7 @@ async fn use_link(
         Some(Ok(Some(session))) => {
             let user = session.person.id.to_string();
             tracing::info!(route, user, outcome = "used", "a link was used");
-            signed_in(&app, &visitor, &session, &hash, None)
+            signed_in(&app, &visitor, &session, Some(&hash), None)
         }
         // Something came in between since it was looked up.
         Some(refused) => match find(&app, kind, code).await {

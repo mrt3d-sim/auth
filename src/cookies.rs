@@ -5,7 +5,7 @@ use axum::{
     response::Response,
 };
 
-use crate::{config::Config, session::Session};
+use crate::{config::Config, google::FLOW_LIFE, google_pages::CALLBACK, session::Session};
 
 /// The access token; `api` and `cms` read it too.
 pub const ACCESS: &str = "mrt3d_access";
@@ -37,6 +37,35 @@ pub fn device_name(config: &Config) -> &'static str {
     } else {
         "mrt3d_device"
     }
+}
+
+/// Holds a sign-in with Google together; see `google`. On http without the prefix, so with the narrowest path.
+fn flow(config: &Config) -> (&'static str, &'static str) {
+    if config.https() {
+        ("__Host-mrt3d_google", "/")
+    } else {
+        ("mrt3d_google", CALLBACK)
+    }
+}
+
+pub fn flow_name(config: &Config) -> &'static str {
+    flow(config).0
+}
+
+/// `Lax`, because the person comes back from another site.
+fn add_flow(response: &mut Response, config: &Config, value: &str, life: u64) {
+    let ((name, path), secure) = (flow(config), secure(config));
+    let cookie =
+        format!("{name}={value}; Path={path}; HttpOnly; SameSite=Lax{secure}; Max-Age={life}");
+    add(response, &cookie);
+}
+
+pub fn set_flow(response: &mut Response, config: &Config, value: &str) {
+    add_flow(response, config, value, FLOW_LIFE.as_secs());
+}
+
+pub fn clear_flow(response: &mut Response, config: &Config) {
+    add_flow(response, config, "", 0);
 }
 
 fn add(response: &mut Response, cookie: &str) {

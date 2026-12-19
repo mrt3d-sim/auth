@@ -152,6 +152,7 @@ pub async fn create(change: &mut Change, new: NewUser) -> Result<(User, Link), R
         display_name: &display_name,
         email: email.as_deref(),
         hash: None,
+        google_sub: None,
         roles: &new.roles,
     };
     let actor = Some(change.actor.person.id);

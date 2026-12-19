@@ -227,6 +227,21 @@ pub async fn person_of(
     .await
 }
 
+/// Whether the session was opened with Google a moment ago, so that Google has just said who sits there. Takes the
+/// place of the old credentials for an account that has none.
+pub async fn fresh_from_google(
+    db: impl PgExecutor<'_>,
+    session: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM auth.sessions
+          WHERE id = $1 AND method = 'google' AND created_at > now() - interval '15 minutes')",
+    )
+    .bind(session)
+    .fetch_one(db)
+    .await
+}
+
 /// A line in the list of a person's sessions.
 #[derive(sqlx::FromRow)]
 pub struct Listed {

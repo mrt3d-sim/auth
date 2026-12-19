@@ -20,6 +20,12 @@
     >
     <button class="btn btn-primary">{{ i18n::tr("sign_in.submit") }}</button>
   </form>
+  {% if google %}
+  <form class="other-way" method="post" action="/google/start">
+    {% if let Some(return_to) = return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+    <button class="btn" name="intent" value="sign_in">{{ i18n::tr("google.sign_in") }}</button>
+  </form>
+  {% endif %}
   <p class="foot"><a href="{{ forgot }}">{{ i18n::tr("sign_in.forgot") }}</a></p>
   <p class="muted note">{{ i18n::tr("sign_in.accounts") }}</p>
 </div>
