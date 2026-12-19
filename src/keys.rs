@@ -1,0 +1,251 @@
+//! The signing key, the public key set, and access tokens (JWT, ES256, type `at+jwt`).
+
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use jsonwebtoken::{
+    Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
+    jwk::JwkSet,
+};
+use p256::{
+    SecretKey,
+    elliptic_curve::Generate,
+    pkcs8::{DecodePrivateKey, EncodePrivateKey},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use crate::accounts::Person;
+
+const AUDIENCE: &str = "mrt3d-sim";
+const TYPE: &str = "at+jwt";
+const LIFETIME: Duration = Duration::minutes(10);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Claims {
+    pub iss: String,
+    pub aud: String,
+    pub sub: Uuid,
+    /// The session. A token made on the command line names one that does not exist.
+    pub sid: Uuid,
+    /// `auth.users.security_version` when the token was made.
+    pub ver: i32,
+    pub login: String,
+    /// Sorted.
+    pub perms: Vec<String>,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+/// Not `Debug`: it holds the private key.
+pub struct SigningKey {
+    kid: String,
+    jwk: Value,
+    encoding: EncodingKey,
+}
+
+/// The value of `AUTH_SIGNING_KEY`: PKCS#8 as base64.
+pub fn generate() -> Result<String, String> {
+    let key = SecretKey::try_generate().map_err(|e| e.to_string())?;
+    let der = key.to_pkcs8_der().map_err(|e| e.to_string())?;
+    Ok(STANDARD.encode(der.as_bytes()))
+}
+
+impl SigningKey {
+    pub fn parse(pkcs8: &str) -> Option<Self> {
+        let der = STANDARD.decode(pkcs8).ok()?;
+        let point = SecretKey::from_pkcs8_der(&der)
+            .ok()?
+            .public_key()
+            .to_sec1_bytes();
+        // Uncompressed SEC1: 0x04, then x and y, 32 bytes each.
+        let x = URL_SAFE_NO_PAD.encode(&point[1..33]);
+        let y = URL_SAFE_NO_PAD.encode(&point[33..65]);
+        // RFC 7638: only the required members, in this order, without spaces.
+        let canonical = format!(r#"{{"crv":"P-256","kty":"EC","x":"{x}","y":"{y}"}}"#);
+        let kid = URL_SAFE_NO_PAD.encode(Sha256::digest(canonical));
+        let jwk = json!({ "kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256", "kid": kid, "x": x, "y": y });
+        Some(Self {
+            kid,
+            jwk,
+            encoding: EncodingKey::from_ec_der(&der),
+        })
+    }
+}
+
+/// Accepts and refuses exactly what `fixtures/tokens.json` of the contract says.
+pub struct Verifier {
+    keys: JwkSet,
+    rules: Validation,
+}
+
+impl Verifier {
+    pub fn new(set: &Value, issuer: &str) -> Result<Self, serde_json::Error> {
+        let mut rules = Validation::new(Algorithm::ES256);
+        // The same clock signs and checks.
+        rules.leeway = 0;
+        rules.set_issuer(&[issuer]);
+        rules.set_audience(&[AUDIENCE]);
+        rules.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        Ok(Self {
+            keys: JwkSet::deserialize(set)?,
+            rules,
+        })
+    }
+
+    pub fn verify(&self, token: &str) -> Option<Claims> {
+        let header = decode_header(token).ok()?;
+        // The crate does not look at the type.
+        if header.typ.as_deref() != Some(TYPE) {
+            return None;
+        }
+        let key = DecodingKey::from_jwk(self.keys.find(&header.kid?)?).ok()?;
+        let token = decode(token, &key, &self.rules).ok()?;
+        Some(token.claims)
+    }
+}
+
+/// Not `Debug`: it holds the private key.
+pub struct Keys {
+    signing: SigningKey,
+    issuer: String,
+    /// What `/.well-known/jwks.json` answers.
+    pub set: Value,
+    pub verifier: Verifier,
+}
+
+impl Keys {
+    /// `previous` signs nothing more, but its tokens still count.
+    pub fn new(
+        signing: SigningKey,
+        previous: Option<&SigningKey>,
+        issuer: &str,
+    ) -> Result<Self, serde_json::Error> {
+        let previous = previous.filter(|key| key.kid != signing.kid);
+        let keys: Vec<_> = std::iter::once(&signing)
+            .chain(previous)
+            .map(|key| &key.jwk)
+            .collect();
+        let set = json!({ "keys": keys });
+        let verifier = Verifier::new(&set, issuer)?;
+        Ok(Self {
+            signing,
+            issuer: issuer.into(),
+            set,
+            verifier,
+        })
+    }
+
+    /// A token for 10 minutes, or until the session ends if that is sooner.
+    pub fn sign(
+        &self,
+        person: &Person,
+        session: Uuid,
+        session_ends: OffsetDateTime,
+    ) -> Result<String, jsonwebtoken::errors::Error> {
+        let now = OffsetDateTime::now_utc();
+        let mut header = Header::new(Algorithm::ES256);
+        header.typ = Some(TYPE.into());
+        header.kid = Some(self.signing.kid.clone());
+        let claims = Claims {
+            iss: self.issuer.clone(),
+            aud: AUDIENCE.into(),
+            sub: person.id,
+            sid: session,
+            ver: person.security_version,
+            login: person.login.clone(),
+            perms: person.permissions.clone(),
+            iat: now.unix_timestamp(),
+            exp: (now + LIFETIME).min(session_ends).unix_timestamp(),
+        };
+        encode(&header, &claims, &self.signing.encoding)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ISSUER: &str = "http://localhost:8083";
+
+    fn person() -> Person {
+        Person {
+            id: Uuid::new_v4(),
+            login: "dida".into(),
+            display_name: "Dida".into(),
+            security_version: 3,
+            permissions: vec!["sim.control".into()],
+        }
+    }
+
+    fn key() -> SigningKey {
+        SigningKey::parse(&generate().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_key_survives_storage_and_nonsense_is_refused() {
+        let stored = generate().unwrap();
+        let (a, b) = (
+            SigningKey::parse(&stored).unwrap(),
+            SigningKey::parse(&stored).unwrap(),
+        );
+        assert_eq!(a.kid, b.kid);
+        assert_ne!(a.kid, key().kid);
+        for text in ["", "x", "AAAA", &stored[1..]] {
+            assert!(SigningKey::parse(text).is_none());
+        }
+    }
+
+    /// The example of RFC 7638 is RSA; the fixture of the contract has an EC key with its `kid`.
+    #[test]
+    fn a_token_has_the_type_the_key_id_and_a_short_life() {
+        let keys = Keys::new(key(), None, ISSUER).unwrap();
+        let (person, session) = (person(), Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let token = keys
+            .sign(&person, session, now + Duration::days(7))
+            .unwrap();
+        let header = decode_header(&token).unwrap();
+        assert_eq!(header.typ.as_deref(), Some("at+jwt"));
+        assert_eq!(header.kid.unwrap(), keys.set["keys"][0]["kid"]);
+        let claims = keys.verifier.verify(&token).unwrap();
+        assert_eq!(
+            (claims.sub, claims.sid, claims.ver),
+            (person.id, session, 3)
+        );
+        assert_eq!(claims.exp - claims.iat, 600);
+
+        // Never longer than the session.
+        let token = keys
+            .sign(&person, session, now + Duration::seconds(60))
+            .unwrap();
+        let claims = keys.verifier.verify(&token).unwrap();
+        assert!((59..=60).contains(&(claims.exp - claims.iat)));
+        let over = keys.sign(&person, session, now - Duration::seconds(1));
+        assert!(keys.verifier.verify(&over.unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_key_change_overlaps() {
+        let (old, new) = (generate().unwrap(), generate().unwrap());
+        let parse = |text: &str| SigningKey::parse(text).unwrap();
+        let ends = OffsetDateTime::now_utc() + Duration::days(1);
+        let before = Keys::new(parse(&old), None, ISSUER).unwrap();
+        let token = before.sign(&person(), Uuid::new_v4(), ends).unwrap();
+
+        let during = Keys::new(parse(&new), Some(&parse(&old)), ISSUER).unwrap();
+        assert_eq!(during.set["keys"].as_array().unwrap().len(), 2);
+        assert!(during.verifier.verify(&token).is_some());
+        let next = during.sign(&person(), Uuid::new_v4(), ends).unwrap();
+        assert!(before.verifier.verify(&next).is_none());
+
+        let after = Keys::new(parse(&new), Some(&parse(&new)), ISSUER).unwrap();
+        assert_eq!(after.set["keys"].as_array().unwrap().len(), 1);
+        assert!(after.verifier.verify(&token).is_none());
+        assert!(after.verifier.verify(&next).is_some());
+    }
+}
