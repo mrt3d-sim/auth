@@ -111,11 +111,15 @@ refresh by themselves. A key that the service made goes away with its container.
   admin made and never ends it, because anybody can ask for one.
 - **A link does nothing that its maker could not do now.** It stops working when they are disabled, lose the right to make it, or no
   longer hold everything that the account or the offered roles hold. Another address or a disabled account ends its open links.
+  Disabling or deleting a person also revokes the links and invitations they made.
 - **A set-up link leaves one way in**, the one that was chosen: credentials remove the Google account, and the other way round.
 - **`/forgot`** gives the same answer for every name, in the same time: 3 messages per name and then one in 10 minutes, over all 20 and then
-  one per minute. Without a mail server the page names an owner instead.
-- **`/account`** is for everybody who is signed in: display name, credentials (the old ones are asked, all other sessions end), the
-  Google account, and the open sessions.
+  one per minute. Without a mail server the page names an owner instead. A link goes only to an address that the person set or was
+  invited at, that came from the command line, or that was set by somebody who could make a set-up link for the account now. The
+  service does not know who set an address before this rule existed (migration 0007), and sends there.
+- **`/account`** is for everybody who is signed in: display name, address and credentials (both ask for the current
+  ones; new ones end all other sessions), the Google account, and the open sessions. One's own address changes only here, and nobody
+  makes a set-up link for themselves: an open session alone never becomes new credentials.
 - **Google** signs in an account that is linked, and never makes one: an unknown Google account gets a sentence, and nothing about it is
   stored. Linking needs another key: the credentials of the account, an invitation (the address that Google has verified must be the
   invited one) or a set-up link. Only `sub` is stored. Unlinking asks for the credentials too, ends all other sessions, and is refused
@@ -148,7 +152,7 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | Action | When |
 |---|---|
 | `user.created`, `user.imported` | A new account, or one copied from `cms` |
-| `user.updated` | Display name or address |
+| `user.updated` | Display name or address, by an admin or on the account page |
 | `user.roles_changed` | With `added` and `removed` |
 | `user.disabled`, `user.enabled`, `user.deleted` | Status. A deleted account keeps its username and its rows |
 | `user.credentials_changed` | On the account page, by a set-up link or on the command line. With `removed` when a set-up link left only Google |
