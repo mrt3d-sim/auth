@@ -1,0 +1,21 @@
+import { defineConfig } from '@playwright/test';
+
+const viewports = { laptop: [1280, 800], desktop: [1440, 900], phone: [390, 844] } as const;
+
+export default defineConfig({
+  testDir: 'tests',
+  reporter: 'list',
+  fullyParallel: true,
+  forbidOnly: Boolean(process.env['CI']),
+  globalSetup: './setup.ts',
+  timeout: 30_000,
+  use: { actionTimeout: 10_000, locale: 'id-ID', timezoneId: 'Asia/Jakarta', trace: 'retain-on-failure' },
+  projects: [
+    ...Object.entries(viewports).map(([name, [width, height]]) => ({
+      name,
+      use: { browserName: 'chromium' as const, viewport: { width, height } },
+    })),
+    // Another engine has other rules for cookies and redirects.
+    { name: 'webkit', testMatch: 'flow.spec.ts', use: { browserName: 'webkit' as const } },
+  ],
+});

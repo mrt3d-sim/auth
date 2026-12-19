@@ -1,0 +1,144 @@
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { DISCLAIMER_EN, DISCLAIMER_ID, type Stack, expect, fillSignIn, test } from '../auth.ts';
+
+/** Every page, and every state that only a problem shows. */
+async function everyPage(page: Page, stack: Stack, look: (name: string) => Promise<void>): Promise<void> {
+  for (const path of ['/sign-in', '/sign-in?problem=ended', '/signed-out', '/nope']) {
+    await page.goto(path);
+    await look(path);
+  }
+  await page.goto('/sign-in');
+  for (let tries = 0; tries < 6; tries++) {
+    await fillSignIn(page, 'owner', 'not the right one');
+    await expect(page.getByRole('alert')).toBeVisible();
+    if (tries === 0) await look('wrong');
+  }
+  await look('limit');
+  await page.locator('#login').evaluate((field) => field.remove());
+  await page.locator('form .btn').click();
+  await look('bad form');
+  stack.sql('ALTER TABLE auth.users RENAME TO away');
+  await page.goto('/sign-in');
+  await fillSignIn(page, 'owner');
+  await expect(page.locator('.status')).toHaveText('503');
+  await look('no database');
+  stack.sql('ALTER TABLE auth.away RENAME TO users');
+}
+
+for (const lang of ['id', 'en'] as const) {
+  test(`the disclaimer is one line in sight on every page, and nothing is too wide (${lang})`, async ({ page, stack }) => {
+    test.slow();
+    await page.addInitScript((l) => localStorage.setItem('lang', l), lang);
+    await everyPage(page, stack, async (name) => {
+      const bar = page.getByTestId('disclaimer');
+      await expect(bar, name).toHaveText(lang === 'id' ? DISCLAIMER_ID : DISCLAIMER_EN, { useInnerText: true });
+      const found = await bar.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const text = element.querySelector('p')?.getBoundingClientRect();
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return {
+          bottom: Math.round(innerHeight - box.bottom),
+          height: Math.round(box.height),
+          onTop: element.contains(top),
+          fits: text !== undefined && text.height < 32 && text.right <= innerWidth,
+          tooWide: document.documentElement.scrollWidth - innerWidth,
+          tooHigh: document.documentElement.scrollHeight - innerHeight,
+        };
+      });
+      expect(found, name).toEqual({ bottom: 0, height: 32, onTop: true, fits: true, tooWide: 0, tooHigh: 0 });
+    });
+  });
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`axe finds nothing serious on any page (${theme})`, async ({ page, stack }) => {
+    test.slow();
+    await page.addInitScript((t) => localStorage.setItem('theme', t), theme);
+    const check = async (name: string): Promise<void> => {
+      // A menu that fades in has too little contrast for a moment.
+      await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+      const found = serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+      expect(found, name).toEqual([]);
+    };
+    await everyPage(page, stack, check);
+    for (const menu of ['lang', 'theme']) {
+      await page.goto('/sign-in');
+      await page.locator(`.${menu}-button`).click();
+      await check(`${menu} menu`);
+    }
+  });
+}
+
+test('language and theme: menus, addresses from the other apps, and no flash', async ({ page, stack }) => {
+  const back = encodeURIComponent(`${stack.app}/view`);
+  await page.goto(`/sign-in?theme=dark&lang=en&return_to=${back}`);
+  await expect(page).toHaveURL(`${stack.auth}/sign-in?return_to=${back}`);
+  await expect(page).toHaveTitle('Sign in · MRT3D Sim');
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await expect(html).toHaveAttribute('lang', 'en');
+
+  // What somebody has typed stays.
+  await page.getByLabel('Username').fill('typed');
+  const pick = async (menu: 'lang' | 'theme', item: string): Promise<void> => {
+    await page.locator(`.${menu}-button`).click();
+    await page.getByRole('menuitemradio', { name: item, exact: true }).click();
+    await expect(page.locator(`.${menu}-button`)).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator(`.${menu}-button`)).toBeFocused();
+  };
+  await pick('lang', 'Bahasa Indonesia');
+  await expect(html).toHaveAttribute('lang', 'id');
+  await expect(page).toHaveTitle('Masuk · MRT3D Sim');
+  await expect(page.getByLabel('Nama pengguna')).toHaveValue('typed');
+  // The server knows it as well, so the next page is right from its first byte.
+  const source = await page.request.get('/sign-in').then((response) => response.text());
+  expect(source).toContain('<html lang="id"');
+  await pick('theme', 'Terang');
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await pick('theme', 'Ikuti sistem');
+  await expect(html).not.toHaveAttribute('data-theme');
+
+  // Before the first paint: the head script has run when the body starts.
+  await page.evaluate(() => localStorage.setItem('theme', 'dark'));
+  await page.addInitScript(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.body) return;
+      document.documentElement.dataset['seen'] = document.documentElement.dataset['theme'] ?? 'none';
+      observer.disconnect();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await expect(html).toHaveAttribute('data-seen', 'dark');
+});
+
+test('keyboard only: change the theme, then sign in', async ({ page, stack }) => {
+  const press = async (...keys: string[]): Promise<void> => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  await page.goto('/sign-in');
+  await expect(page.locator('#login')).toBeFocused();
+  await page.locator('.skip-link').focus();
+  await press('Tab');
+  await expect(page.locator('.lang-button')).toBeFocused();
+  await press('Tab');
+  await expect(page.locator('.theme-button')).toBeFocused();
+  await press('Enter');
+  await expect(page.locator('[data-menu=theme] [aria-checked=true]')).toBeFocused();
+  await press('ArrowUp', 'Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await press('ArrowDown', 'Escape');
+  await expect(page.locator('.theme-button')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.theme-button')).toBeFocused();
+  await press('Tab');
+  await expect(page.locator('#login')).toBeFocused();
+  await page.keyboard.type('owner');
+  await press('Tab');
+  await page.keyboard.type(process.env['AUTH_E2E_INPUT'] ?? '');
+  await press('Tab');
+  await expect(page.locator('form .btn')).toBeFocused();
+  await press('Enter');
+  await page.waitForURL(`${stack.app}/admin`);
+});
