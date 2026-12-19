@@ -67,6 +67,7 @@ export const test = base.extend<{ stack: Stack }>({
         `AUTH_ALLOWED_ORIGINS=${app}`,
         `AUTH_ADMIN_URL=${app}/admin`,
         `AUTH_HOME_URL=${app}/`,
+        'AUTH_DEV_MODE=true',
         `AUTH_SMTP_URL=smtp://${MAIL}:1025`,
         `AUTH_GOOGLE_ISSUER=${google.issuer}`,
         `AUTH_GOOGLE_CLIENT_ID=${CLIENT}`,

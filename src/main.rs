@@ -138,12 +138,8 @@ async fn create_user(config: Config, options: &[&str]) -> Outcome {
 }
 
 /// Prints nothing but the token, because scripts read it.
-async fn mint(config: Config, login: &str) -> Outcome {
-    let kept = || {
-        let key = keys::read_kept(config.key_file.as_deref()?)?;
-        SigningKey::parse(&key)
-    };
-    let key = config.signing_key.or_else(kept).ok_or(
+async fn mint(mut config: Config, login: &str) -> Outcome {
+    let key = provided_key(&mut config).ok_or(
         "there is no signing key that the running service has too; set AUTH_SIGNING_KEY to one \
          that `auth key generate` printed and start the service again",
     )?;
@@ -152,6 +148,12 @@ async fn mint(config: Config, login: &str) -> Outcome {
     let (person, session, ends) = accounts::for_token(&pool, login).await?;
     println!("{}", keys.sign(&person, session, ends)?);
     Ok(())
+}
+
+/// From the environment, or from the file that a volume or an earlier start brought.
+fn provided_key(config: &mut Config) -> Option<SigningKey> {
+    let kept = || SigningKey::parse(&keys::read_kept(config.key_file.as_deref()?)?);
+    config.signing_key.take().or_else(kept)
 }
 
 fn made_key(file: Option<&Path>) -> Result<SigningKey, Box<dyn Error>> {
@@ -169,15 +171,22 @@ fn made_key(file: Option<&Path>) -> Result<SigningKey, Box<dyn Error>> {
 
 async fn serve(config: Result<Config, &'static str>) -> Outcome {
     let mut config = config?;
+    let key = match provided_key(&mut config) {
+        Some(key) => key,
+        None if config.dev_mode => made_key(config.key_file.as_deref())?,
+        None => {
+            return Err(
+                "there is no signing key: set AUTH_SIGNING_KEY to one that `auth key generate` printed, or put it \
+                 into the file AUTH_KEY_FILE; on a machine for development, AUTH_DEV_MODE=true makes one"
+                    .into(),
+            );
+        }
+    };
     let mut stop = Box::pin(stop_signal());
 
     let pool = tokio::select! {
         pool = open_database(&config.postgres) => pool?,
         () = &mut stop => return Ok(()),
-    };
-    let key = match config.signing_key.take() {
-        Some(key) => key,
-        None => made_key(config.key_file.as_deref())?,
     };
     let previous = config.previous_key.take();
     let keys = Keys::new(key, previous.as_ref(), &config.public_origin)?;

@@ -24,11 +24,11 @@ Start a throwaway PostgreSQL on a free port, then the service:
 ```bash
 docker run -d --name auth-testdb -p 127.0.0.1:55435:5432 -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_USER=mrt3d -e POSTGRES_DB=mrt3d postgres:18.1-alpine
-export AUTH_POSTGRES_DSN='postgres://mrt3d@127.0.0.1:55435/mrt3d?sslmode=disable'
+export AUTH_POSTGRES_DSN='postgres://mrt3d@127.0.0.1:55435/mrt3d?sslmode=disable' AUTH_DEV_MODE=true
 cargo run
 ```
 
-In a second terminal, with the same variable: `cargo run -- user create --login me --role owner`, then open
+`AUTH_DEV_MODE=true` lets the service make a signing key that lasts until it stops. In a second terminal, with the same variables: `cargo run -- user create --login me --role owner`, then open
 <http://localhost:8083>. In the compose stack of `platform`: `docker compose exec auth /auth user create --login me --role owner`.
 
 The variables are read from the process environment only; nothing loads `.env` by itself. To use one:

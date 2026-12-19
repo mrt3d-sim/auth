@@ -3,6 +3,7 @@
 mod common;
 
 use std::{
+    env, fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     process::Command,
@@ -143,13 +144,67 @@ fn process_fails_without_a_valid_setting_and_does_not_print_it() {
     assert!(String::from_utf8(output.stderr).unwrap().contains("usage"));
 }
 
+/// Decision 243: a hosted service never signs with a key that goes away with its container.
+#[tokio::test]
+async fn without_a_key_it_serves_only_for_development() {
+    const NONE: &str = "there is no signing key: set AUTH_SIGNING_KEY";
+    const DSN: &str = "postgres://auth@127.0.0.1:1/auth";
+    let file = env::temp_dir().join(format!("auth-service-key-{}", std::process::id()));
+    let _ = fs::remove_file(&file);
+    for (mode, text, message) in [
+        ("", None, NONE),
+        ("false", None, NONE),
+        ("1", None, "AUTH_DEV_MODE must be true or false"),
+        // Half a key is none.
+        ("", Some("AAAA"), NONE),
+    ] {
+        if let Some(text) = text {
+            fs::write(&file, text).unwrap();
+        }
+        let mut process = program(DSN);
+        process
+            .env("AUTH_DEV_MODE", mode)
+            .env("AUTH_KEY_FILE", &file);
+        let output = process.output().unwrap();
+        let log = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            !output.status.success() && log.contains(message),
+            "{mode:?}: {log}"
+        );
+        // Nothing was made.
+        assert_eq!(fs::read_to_string(&file).ok().as_deref(), text);
+    }
+
+    // A file that was there before the start is a key like any other.
+    let Some(db) = TestDb::create("service_key").await else {
+        return;
+    };
+    let key = program("").args(["key", "generate"]).output().unwrap();
+    fs::write(&file, &key.stdout).unwrap();
+    let mut process = program(db.options.to_url_lossy().as_ref())
+        .env("AUTH_KEY_FILE", &file)
+        .spawn()
+        .unwrap();
+    let lines = BufReader::new(process.stdout.take().unwrap()).lines();
+    let log: Vec<_> = lines
+        .map(Result::unwrap)
+        .take_while(|line| !line.contains(r#""listening""#))
+        .collect();
+    let listens = process.try_wait().unwrap().is_none();
+    process.kill().unwrap();
+    process.wait().unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(listens && !log.concat().contains("WARN"), "{log:?}");
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn process_migrates_serves_and_stops_on_sigterm() {
     let Some(db) = TestDb::create("process").await else {
         return;
     };
     let dsn = format!("{}&hint=hunter2", db.options.to_url_lossy());
-    let mut process = program(&dsn).spawn().unwrap();
+    let mut process = program(&dsn).env("AUTH_DEV_MODE", "true").spawn().unwrap();
     let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
     let mut log = Vec::new();
     let addr = loop {

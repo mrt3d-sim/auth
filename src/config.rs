@@ -28,7 +28,7 @@ pub struct Config {
     pub home_url: Url,
     /// The domain that all apps share. `None`: the access cookie belongs to the host of this service.
     pub cookie_domain: Option<String>,
-    /// `None`: the service makes one at start.
+    /// `None`: in `key_file`, or only in `dev_mode` one that the service makes at start.
     pub signing_key: Option<SigningKey>,
     pub previous_key: Option<SigningKey>,
     /// `None`: no mail; links are handed over in another way.
@@ -37,8 +37,10 @@ pub struct Config {
     pub amqp: Option<AMQPUri>,
     /// `None`: no sign-in with Google.
     pub google: Option<Client>,
-    /// Where a key that the service made survives a restart. The image sets it.
+    /// Holds a key from a volume, or one that the service made, which then survives a restart. The image sets it.
     pub key_file: Option<PathBuf>,
+    /// On a machine for development the service may make its own key (decision 243).
+    pub dev_mode: bool,
 }
 
 impl Config {
@@ -117,6 +119,11 @@ impl Config {
                 );
             }
         };
+        let dev_mode = match value("AUTH_DEV_MODE").as_deref() {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => return Err("AUTH_DEV_MODE must be true or false"),
+        };
         let address = |name, default| or(name, default).parse().ok();
         Ok(Self {
             postgres: dsn
@@ -138,6 +145,7 @@ impl Config {
             amqp,
             google,
             key_file: value("AUTH_KEY_FILE").map(PathBuf::from),
+            dev_mode,
             public_origin,
             allowed_origins,
         })
@@ -208,6 +216,7 @@ mod tests {
             "AUTH_SIGNING_KEY",
             "AUTH_SIGNING_KEY_PREVIOUS",
             "AUTH_KEY_FILE",
+            "AUTH_DEV_MODE",
             "AUTH_SMTP_URL",
             "AUTH_MAIL_FROM",
             "AUTH_AMQP_URL",
@@ -235,7 +244,7 @@ mod tests {
             assert_eq!(config.home_url.as_str(), "http://localhost:5173/");
             assert_eq!(config.cookie_domain, None);
             assert!(config.signing_key.is_none() && config.previous_key.is_none());
-            assert!(!config.https());
+            assert!(!config.https() && !config.dev_mode);
         }
         assert_eq!(
             Config::new(|_| None).err(),
@@ -350,6 +359,7 @@ mod tests {
                 &["localhost", ".example.org", "example.org", "a; Secure"],
             ),
             ("AUTH_SIGNING_KEY", &["x", "AAAA"]),
+            ("AUTH_DEV_MODE", &["1", "yes", "TRUE", " true"]),
             ("AUTH_AMQP_URL", &["amqps://mq:5671", "mq:5672"]),
             (
                 "AUTH_SMTP_URL",

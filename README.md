@@ -42,7 +42,7 @@ docker build -t auth .
 docker network create auth-demo
 docker run -d --name auth-demo-db --network auth-demo -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_USER=mrt3d -e POSTGRES_DB=mrt3d postgres:18.1-alpine
-docker run -d --name auth-demo --network auth-demo -p 127.0.0.1:8083:8083 \
+docker run -d --name auth-demo --network auth-demo -p 127.0.0.1:8083:8083 -e AUTH_DEV_MODE=true \
   -e AUTH_POSTGRES_DSN='postgres://mrt3d@auth-demo-db:5432/mrt3d?sslmode=disable' auth
 curl localhost:8083/readyz        # {"checks":{"postgres":"ok"},"status":"ready"}
 docker exec -it auth-demo /auth user create --login me --role owner
@@ -72,8 +72,9 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 | `AUTH_ADMIN_URL` | `http://localhost:8082/admin` | Start page of a person who may do more than control the simulation |
 | `AUTH_HOME_URL` | `http://localhost:5173/` | Start page of everybody else |
 | `AUTH_COOKIE_DOMAIN` | none | The domain that all hosted apps share |
-| `AUTH_SIGNING_KEY` | none | A value of `auth key generate`. Without it the service makes one |
-| `AUTH_KEY_FILE` | none; in the image `/var/lib/auth/signing-key` | Where a key that the service made stays, so that it survives a restart and `auth token mint` can use it. Empty: the key lasts until the service stops |
+| `AUTH_SIGNING_KEY` | none | A value of `auth key generate`. Required here or in `AUTH_KEY_FILE`, except in development |
+| `AUTH_KEY_FILE` | none; in the image `/var/lib/auth/signing-key` | A file with such a value, for example on a volume. In development the service puts the key there that it made, so that it survives a restart and `auth token mint` can use it |
+| `AUTH_DEV_MODE` | `false` | `true`: without a key the service makes one, and without a file that key lasts until it stops. Only for one machine; never set it where the service is hosted |
 | `AUTH_SIGNING_KEY_PREVIOUS` | none | The key before, so that tokens it signed still count |
 | `AUTH_SMTP_URL` | none | Mail server, `smtp://<host>:<port>`, without TLS and credentials. Empty: no mail, and an admin hands the link over |
 | `AUTH_MAIL_FROM` | `mrt3d-sim@localhost` | Sender of the messages |
@@ -81,7 +82,8 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 | `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_KEY` | none | The client for sign-in with Google ([SETUP.md](SETUP.md), section 5). Both or none. Without them there is no button, and the routes answer 404 |
 | `AUTH_GOOGLE_ISSUER` | `https://accounts.google.com` | Only for tests, which have a provider of their own. `http` only on localhost |
 
-A missing DSN or an invalid value stops the process with exit code 1 and one log line that names the variable.
+A missing DSN, a missing signing key or an invalid value stops the process with exit code 1 and one log line that names the variable.
+The commands below need no key, except `auth token mint`.
 
 ## Command line
 

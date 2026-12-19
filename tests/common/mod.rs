@@ -379,6 +379,8 @@ pub fn program(dsn: &str) -> Command {
         .env("AUTH_ADDR", "127.0.0.1:0")
         .env("AUTH_GRPC_ADDR", "127.0.0.1:0")
         .env_remove("AUTH_SIGNING_KEY")
+        .env_remove("AUTH_KEY_FILE")
+        .env_remove("AUTH_DEV_MODE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

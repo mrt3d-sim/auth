@@ -98,7 +98,8 @@ pub fn kept(file: &Path) -> Result<String, String> {
 
 /// `None`: there is no usable key yet.
 pub fn read_kept(file: &Path) -> Option<String> {
-    let key = fs::read_to_string(file).ok()?;
+    // With the line end of `auth key generate > file`.
+    let key = fs::read_to_string(file).ok()?.trim_end().to_owned();
     SigningKey::parse(&key).is_some().then_some(key)
 }
 
@@ -258,6 +259,8 @@ mod tests {
         let key = kept(&file).unwrap();
         assert_eq!(read_kept(&file), Some(key.clone()));
         assert_eq!(kept(&file).unwrap(), key);
+        fs::write(&file, format!("{key}\n")).unwrap();
+        assert_eq!(read_kept(&file), Some(key.clone()));
         let mode = fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         // Damaged, or nowhere to write: a new key, and the service still starts.
