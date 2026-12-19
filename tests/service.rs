@@ -1,0 +1,190 @@
+//! Health, the real process, and its log.
+
+mod common;
+
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+use common::{Browser, Log, RIGHT, TestDb, program, router, texts, unreachable_pool};
+use serde_json::{Value, json};
+use sqlx::{ConnectOptions, PgPool};
+
+#[tokio::test]
+async fn readyz_follows_the_database() {
+    let Some(db) = TestDb::create("readyz").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router(&db.pool().await));
+    let up = json!({ "status": "ready", "checks": { "postgres": "ok" } });
+    let down = json!({ "status": "not_ready", "checks": { "postgres": "fail" } });
+
+    let answer = browser.get("/readyz").await;
+    assert_eq!((answer.status, answer.json()), (200, up.clone()));
+    db.admin_sql("ALTER DATABASE {} ALLOW_CONNECTIONS false")
+        .await;
+    db.admin_sql("DO $$ BEGIN PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{}'; END $$")
+        .await;
+    let answer = browser.get("/readyz").await;
+    assert_eq!((answer.status, answer.json()), (503, down));
+    assert_eq!(browser.get("/healthz").await.status, 200);
+    db.admin_sql("ALTER DATABASE {} ALLOW_CONNECTIONS true")
+        .await;
+    let answer = browser.get("/readyz").await;
+    assert_eq!((answer.status, answer.json()), (200, up));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn nothing_hangs_with_the_database() {
+    // Accepts connections but never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dsn = format!("postgres://auth@{}/auth", silent.local_addr().unwrap());
+    let mut browser = Browser::new(&router(&PgPool::connect_lazy(&dsn).unwrap()));
+    let start = Instant::now();
+    assert_eq!(browser.get("/readyz").await.status, 503);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    let start = Instant::now();
+    assert_eq!(browser.sign_in("otto", RIGHT).await.status, 503);
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[tokio::test]
+async fn log_lines_have_the_shared_fields_and_the_request_id() {
+    let (log, _guard) = Log::start();
+    tracing::info!(level = "mine", error = "cause", count = 3, "started");
+    let line = log.take().remove(0);
+    let keys: Vec<_> = line.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["count", "err", "level", "msg", "service", "ts"]);
+    assert_eq!(line["level"], "INFO");
+    assert_eq!(line["service"], "auth");
+    assert_eq!(line["err"], "cause");
+
+    let mut browser = Browser::new(&router(&unreachable_pool()));
+    for (sent, kept) in [("web-42_a.B", true), ("two words", false), ("", false)] {
+        let headers = [("x-request-id", sent)];
+        let answer = browser
+            .send(axum::http::Method::GET, "/readyz", &headers, String::new())
+            .await;
+        assert_eq!(answer.status, 503);
+        let id = answer.header("x-request-id");
+        assert_eq!(sent == id, kept, "{sent:?} became {id}");
+        let lines = log.take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["level"], "ERROR");
+        assert_eq!(lines[0]["request_id"], id);
+    }
+}
+
+#[tokio::test]
+async fn sign_in_lines_name_accounts_by_id_and_hold_nothing_secret() {
+    let Some((db, pool)) = TestDb::with_accounts("log").await else {
+        return;
+    };
+    let id = texts(
+        &pool,
+        "SELECT id::text FROM auth.users WHERE login = 'otto'",
+    )
+    .await;
+    let id = Some(id[0].as_str());
+    let app = router(&pool);
+    let (log, _guard) = Log::start();
+    for (login, password, user, outcome) in [
+        ("otto", RIGHT, id, "signed_in"),
+        ("otto", "wrong", id, "credentials"),
+        // The password in the first field.
+        ("hunter2", "x", None, "credentials"),
+        ("otto", "wrong", id, "credentials"),
+        ("otto", "wrong", id, "credentials"),
+        ("otto", "wrong", id, "credentials"),
+        ("otto", "wrong", id, "credentials"),
+        ("otto", "wrong", id, "limit"),
+    ] {
+        let answer = Browser::new(&app).sign_in(login, password).await;
+        // `take` looks for the password.
+        let lines = log.take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let line = &lines[0];
+        assert_eq!(line["request_id"], answer.header("x-request-id"));
+        assert_eq!(
+            (line["user"].as_str(), &line["outcome"]),
+            (user, &json!(outcome))
+        );
+        for cookie in answer.set_cookies() {
+            let value = cookie.split(['=', ';']).nth(1).unwrap();
+            assert!(!line.to_string().contains(value));
+        }
+    }
+    db.drop().await;
+}
+
+#[test]
+fn process_fails_without_a_valid_setting_and_does_not_print_it() {
+    for (dsn, message) in [
+        ("", "AUTH_POSTGRES_DSN is not set"),
+        (
+            "postgres://u:hunter2@db:port/x",
+            "not a valid PostgreSQL URL",
+        ),
+    ] {
+        let output = program(dsn).output().unwrap();
+        let log = String::from_utf8(output.stdout).unwrap();
+        assert!(!output.status.success());
+        assert!(log.contains(message), "{log}");
+        assert!(!log.contains("hunter2"), "{log}");
+    }
+    let output = program("").arg("sreve").output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8(output.stderr).unwrap().contains("usage"));
+}
+
+#[tokio::test]
+async fn process_migrates_serves_and_stops_on_sigterm() {
+    let Some(db) = TestDb::create("process").await else {
+        return;
+    };
+    let dsn = format!("{}&hint=hunter2", db.options.to_url_lossy());
+    let mut process = program(&dsn).spawn().unwrap();
+    let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
+    let mut log = Vec::new();
+    let addr = loop {
+        let line = lines
+            .next()
+            .expect("auth stopped before it listened")
+            .unwrap();
+        let entry: Value = serde_json::from_str(&line).expect("a log line is JSON");
+        assert_eq!(entry["service"], "auth", "{line}");
+        log.push(line);
+        if entry["msg"] == "listening" {
+            break entry["addr"].as_str().unwrap().to_owned();
+        }
+    };
+    let warnings: Vec<_> = log.iter().filter(|line| line.contains("WARN")).collect();
+    assert_eq!(warnings.len(), 1, "{log:?}");
+    assert!(warnings[0].contains("AUTH_SIGNING_KEY is not set"));
+
+    // Never finishes its request; it must not block the shutdown.
+    let mut stuck = TcpStream::connect(&addr).unwrap();
+    stuck.write_all(b"GET /healthz").unwrap();
+    let mut stream = TcpStream::connect(&addr).unwrap();
+    stream
+        .write_all(b"GET /readyz HTTP/1.1\r\nHost: auth\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+
+    let kill = format!("kill -TERM {}", process.id());
+    let killed = Command::new("sh").args(["-c", &kill]).status().unwrap();
+    assert!(killed.success());
+    let start = Instant::now();
+    assert!(process.wait().unwrap().success());
+    assert!(start.elapsed() < Duration::from_secs(8));
+    log.extend(lines.map(Result::unwrap));
+    assert!(log.last().unwrap().contains("stopped"), "{log:?}");
+    assert!(!log.concat().contains("hunter2"), "{log:?}");
+    db.drop().await;
+}

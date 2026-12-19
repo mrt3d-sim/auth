@@ -1,0 +1,335 @@
+//! The life of a session: rotation, reuse, the two limits in time, sign-out, and who may call from a script.
+
+mod common;
+
+use axum::http::Method;
+use common::{Browser, DASHBOARD, ORIGIN, RIGHT, TestDb, router, run, texts};
+use serde_json::json;
+
+const ACCESS: &str = "mrt3d_access";
+const REFRESH: &str = "mrt3d_refresh";
+
+#[tokio::test]
+async fn a_refresh_token_works_once_and_late_reuse_ends_the_session() {
+    let Some((db, pool)) = TestDb::with_accounts("rotation").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router(&pool));
+    browser.sign_in("otto", RIGHT).await.location();
+    let stolen = browser.clone();
+    let first = browser.cookie(REFRESH).to_owned();
+    assert_eq!(first.len(), 64);
+    let stored = texts(
+        &pool,
+        "SELECT encode(token_hash, 'hex') FROM auth.refresh_tokens",
+    )
+    .await;
+    assert!(!stored.contains(&first));
+
+    assert_eq!(browser.refresh().await, 204);
+    assert_ne!(browser.cookie(REFRESH), first);
+    assert_eq!(browser.state().await, "signed_in");
+
+    // A second tab with the same cookie, a moment later: a sibling, and both go on.
+    let mut tab = stolen.clone();
+    assert_eq!(tab.refresh().await, 204);
+    assert_eq!(tab.refresh().await, 204);
+    assert_eq!(browser.refresh().await, 204);
+
+    // Grace counts from the first use and not from the last one.
+    run(
+        &pool,
+        "UPDATE auth.refresh_tokens SET used_at = used_at - interval '9 seconds'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(stolen.clone().refresh().await, 204);
+    run(
+        &pool,
+        "UPDATE auth.refresh_tokens SET used_at = used_at - interval '2 seconds'",
+    )
+    .await
+    .unwrap();
+    let mut thief = stolen.clone();
+    assert_eq!(thief.refresh().await, 401);
+    assert_eq!(thief.cookie(ACCESS), "", "the cookies are cleared");
+    assert_eq!(thief.cookie(REFRESH), "");
+
+    // Nobody can go on, also not with the newest token or an access token that has not run out.
+    assert_eq!(browser.state().await, "signed_out");
+    assert_eq!(browser.refresh().await, 401);
+    assert_eq!(
+        texts(&pool, "SELECT revoke_reason FROM auth.sessions").await,
+        ["reuse"]
+    );
+    let reused = "SELECT target_id FROM auth.audit_log WHERE action = 'session.reused'";
+    let sessions = texts(&pool, "SELECT id::text FROM auth.sessions").await;
+    assert_eq!(texts(&pool, reused).await, sessions);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn tabs_that_refresh_at_the_same_moment_all_go_on() {
+    let Some((db, pool)) = TestDb::with_accounts("parallel").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router(&pool));
+    browser.sign_in("otto", RIGHT).await.location();
+    let mut tabs = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let mut tab = browser.clone();
+        tabs.spawn(async move { tab.refresh().await });
+    }
+    assert_eq!(tabs.join_all().await, [204; 8]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_session_ends_after_12_hours_without_use_and_after_7_days() {
+    let Some((db, pool)) = TestDb::with_accounts("lifetimes").await else {
+        return;
+    };
+    let app = router(&pool);
+    let set = async |column: &str, value: &str| {
+        let sql = format!("UPDATE auth.sessions SET {column} = now() {value}");
+        run(&pool, &sql).await.unwrap();
+    };
+    let mut browser = Browser::new(&app);
+    browser.sign_in("otto", RIGHT).await.location();
+    let days = "SELECT extract(day FROM expires_at - created_at)::text FROM auth.sessions";
+    assert_eq!(texts(&pool, days).await, ["7"]);
+
+    // A refresh moves the first limit and not the second.
+    set("last_used_at", "- interval '11 hours 59 minutes'").await;
+    assert_eq!(browser.refresh().await, 204);
+    let idle = "SELECT (last_used_at < now() - interval '1 hour')::text FROM auth.sessions";
+    assert_eq!(texts(&pool, idle).await, ["false"]);
+    set("last_used_at", "- interval '12 hours'").await;
+    assert_eq!(browser.refresh().await, 401);
+
+    let mut browser = Browser::new(&app);
+    browser.sign_in("otto", RIGHT).await.location();
+    set("expires_at", "+ interval '2 seconds'").await;
+    assert_eq!(browser.refresh().await, 204);
+    let expires = browser.get("/v1/session").await.json()["user"]["expires_at"].to_string();
+    let session = "SELECT to_json(date_trunc('second', expires_at) AT TIME ZONE 'UTC')::text
+        FROM auth.sessions WHERE expires_at > now()";
+    // The access token does not outlive its session.
+    let session = texts(&pool, session).await.remove(0);
+    assert_eq!(expires.replace('Z', ""), session);
+    set("expires_at", "- interval '1 second'").await;
+    assert_eq!(browser.refresh().await, 401);
+
+    // The next sign-in, also of somebody else, removes what is over.
+    let mut browser = Browser::new(&app);
+    browser.sign_in("edi", RIGHT).await.location();
+    let rows = texts(&pool, "SELECT count(*)::text FROM auth.sessions").await;
+    assert_eq!(rows, ["1"]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn rights_come_from_the_tables_and_a_change_wants_for_a_new_token() {
+    let Some((db, pool)) = TestDb::with_accounts("rights").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router(&pool));
+    browser.sign_in("otto", RIGHT).await.location();
+    let user = browser.get("/v1/session").await.json()["user"].clone();
+    assert_eq!(user["login"], "otto");
+    assert_eq!(user["permissions"], json!(["sim.control"]));
+
+    run(
+        &pool,
+        "WITH u AS (UPDATE auth.users SET security_version = 2 WHERE login = 'otto' RETURNING id)
+         INSERT INTO auth.user_roles (user_id, role_code) SELECT id, 'viewer' FROM u",
+    )
+    .await
+    .unwrap();
+    assert_eq!(browser.state().await, "expired");
+    assert_eq!(browser.refresh().await, 204);
+    let user = browser.get("/v1/session").await.json()["user"].clone();
+    assert_eq!(
+        user["permissions"],
+        json!([
+            "content.view",
+            "releases.view",
+            "revisions.view",
+            "sim.control",
+            "station_facts.view"
+        ])
+    );
+    assert_eq!(user["admin_url"], "http://localhost:8082/admin");
+
+    for status in ["disabled", "active"] {
+        let sql = format!("UPDATE auth.users SET status = '{status}' WHERE login = 'otto'");
+        run(&pool, &sql).await.unwrap();
+        let state = if status == "active" {
+            "signed_in"
+        } else {
+            "signed_out"
+        };
+        assert_eq!(browser.state().await, state);
+        let expected = if status == "active" { 204 } else { 401 };
+        assert_eq!(browser.clone().refresh().await, expected);
+    }
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn resume_refreshes_on_the_way_and_never_goes_in_circles() {
+    let Some((db, pool)) = TestDb::with_accounts("resume").await else {
+        return;
+    };
+    let app = router(&pool);
+    const PAGE: &str = "http://localhost:8082/admin/releases?a=b%26c#d";
+    const SENT: &str = "http%3A%2F%2Flocalhost%3A8082%2Fadmin%2Freleases%3Fa%3Db%2526c%23d";
+    let resume = format!("/v1/session/resume?return_to={SENT}");
+
+    let mut browser = Browser::new(&app);
+    browser.sign_in("edi", RIGHT).await.location();
+    let old = browser.cookie(REFRESH).to_owned();
+    assert_eq!(browser.get(&resume).await.location(), PAGE);
+    assert_ne!(browser.cookie(REFRESH), old);
+    // A foreign address becomes the start page of the person.
+    let answer = browser
+        .get("/v1/session/resume?return_to=http://example.org")
+        .await;
+    assert_eq!(answer.location(), "http://localhost:8082/admin");
+
+    // The sign-in page sees only the access cookie. When that is old, it tries a refresh first, once.
+    let mut other = browser.clone();
+    other.cookies.get_mut(ACCESS).unwrap().0 = "old".into();
+    let page = format!("/sign-in?return_to={SENT}");
+    assert_eq!(other.get(&page).await.location(), resume);
+    assert_eq!(other.get(&resume).await.location(), PAGE);
+
+    // A visitor lands on the sign-in page; somebody whose session ended also learns why.
+    let answer = Browser::new(&app).get(&resume).await;
+    assert_eq!(answer.location(), page);
+    run(
+        &pool,
+        "UPDATE auth.sessions SET last_used_at = now() - interval '1 day'",
+    )
+    .await
+    .unwrap();
+    let ended = format!("/sign-in?problem=ended&return_to={SENT}");
+    assert_eq!(browser.get(&resume).await.location(), ended);
+    assert_eq!(browser.cookie(ACCESS), "");
+    // Also in a browser that kept its cookie.
+    browser.cookies = other.cookies;
+    browser.cookies.get_mut(ACCESS).unwrap().0 = "old".into();
+    let answer = browser.get(&ended).await;
+    assert_eq!(answer.status, 200);
+    assert!(answer.text.contains("Your session has ended."));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sign_out_ends_the_session_for_every_app() {
+    let Some((db, pool)) = TestDb::with_accounts("sign_out").await else {
+        return;
+    };
+    let app = router(&pool);
+    let mut browser = Browser::new(&app);
+    browser.sign_in("otto", RIGHT).await.location();
+    let mut copy = browser.clone();
+    let mut elsewhere = Browser::new(&app);
+    elsewhere.sign_in("otto", RIGHT).await.location();
+
+    // From the form of an app.
+    browser.origin = Some(DASHBOARD.into());
+    let back = [("return_to", "http://localhost:5173/#x")];
+    let answer = browser.post("/v1/session/sign-out", &back).await;
+    assert_eq!(
+        answer.location(),
+        "/signed-out?return_to=http%3A%2F%2Flocalhost%3A5173%2F%23x"
+    );
+    assert_eq!(
+        answer.set_cookies(),
+        [
+            "mrt3d_access=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+            "mrt3d_refresh=; Path=/v1/session; HttpOnly; SameSite=Lax; Max-Age=0"
+        ]
+    );
+    assert_eq!(copy.state().await, "signed_out");
+    assert_eq!(copy.refresh().await, 401);
+    assert_eq!(elsewhere.state().await, "signed_in");
+
+    // Again, with nothing, and with a foreign address: not an error.
+    let foreign = [("return_to", "http://example.org/")];
+    let answer = browser.post("/v1/session/sign-out", &foreign).await;
+    assert_eq!(answer.location(), "/signed-out");
+    let answer = browser
+        .send(Method::POST, "/v1/session/sign-out", &[], String::new())
+        .await;
+    assert_eq!(answer.location(), "/signed-out");
+
+    // With one of the two cookies only.
+    for name in [ACCESS, REFRESH] {
+        let mut browser = Browser::new(&app);
+        browser.sign_in("edi", RIGHT).await.location();
+        let mut copy = browser.clone();
+        browser.cookies.retain(|kept, _| kept == name);
+        browser.post("/v1/session/sign-out", &[]).await.location();
+        assert_eq!(copy.refresh().await, 401, "{name}");
+    }
+    let rows = "SELECT DISTINCT revoke_reason FROM auth.sessions WHERE revoked_at IS NOT NULL";
+    assert_eq!(texts(&pool, rows).await, ["sign_out"]);
+    let rows = "SELECT u.login || ' ' || a.target_type FROM auth.audit_log a
+        JOIN auth.users u ON u.id = a.actor_id WHERE action = 'session.signed_out' ORDER BY a.id";
+    assert_eq!(
+        texts(&pool, rows).await,
+        ["otto session", "edi session", "edi session"]
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn only_the_apps_may_read_with_cookies_and_only_two_endpoints() {
+    let Some((db, pool)) = TestDb::with_accounts("cors").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router(&pool));
+    browser.origin = None;
+    for (method, path) in [
+        (Method::GET, "/v1/session"),
+        (Method::POST, "/v1/session/refresh"),
+    ] {
+        for (origin, allowed) in [
+            (DASHBOARD, true),
+            (ORIGIN, false),
+            ("null", false),
+            ("http://localhost:5173.example.org", false),
+            ("https://localhost:5173", false),
+        ] {
+            let headers = [("origin", origin)];
+            let answer = browser
+                .send(method.clone(), path, &headers, String::new())
+                .await;
+            let header = |name| answer.header(name);
+            let expected = if allowed { (origin, "true") } else { ("", "") };
+            let found = (
+                header("access-control-allow-origin"),
+                header("access-control-allow-credentials"),
+            );
+            assert_eq!(found, expected, "{method} {path} {origin}");
+            // Also on a refusal, unless it never got this far.
+            assert!(answer.status == 403 || header("vary") == "Origin");
+        }
+    }
+    for path in [
+        "/healthz",
+        "/.well-known/jwks.json",
+        "/sign-in",
+        "/v1/session/resume",
+        "/signed-out",
+    ] {
+        let headers = [("origin", DASHBOARD)];
+        let answer = browser
+            .send(Method::GET, path, &headers, String::new())
+            .await;
+        assert_eq!(answer.header("access-control-allow-origin"), "", "{path}");
+    }
+    db.drop().await;
+}
