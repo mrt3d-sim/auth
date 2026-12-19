@@ -9,25 +9,42 @@ use crate::{config::Config, google::FLOW_LIFE, google_pages::CALLBACK, session::
 
 /// The access token; `api` and `cms` read it too.
 pub const ACCESS: &str = "mrt3d_access";
-pub const REFRESH: &str = "mrt3d_refresh";
-const REFRESH_PATH: &str = "/v1/session";
 pub const LANG: &str = "lang";
 const YEAR: u32 = 31_536_000;
 
-pub fn read<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+/// Every value that came under this name. There can be several: another site below the same domain can set one, too.
+pub fn all<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(key, value)| *key == name && !value.is_empty())
+        .filter(move |(key, value)| *key == name && !value.is_empty())
         .map(|(_, value)| value)
+}
+
+pub fn read<'a>(headers: &'a HeaderMap, name: &'a str) -> Option<&'a str> {
+    all(headers, name).next()
 }
 
 /// `Secure` only over https: WebKit refuses the `__Host-` prefix on http://localhost (decision 235).
 fn secure(config: &Config) -> &'static str {
     if config.https() { "; Secure" } else { "" }
+}
+
+/// Exchanged for the next access token; see `session`. With the prefix no other site can set one of this name. Without
+/// it the path is the narrowest.
+fn refresh(config: &Config) -> (&'static str, &'static str) {
+    if config.https() {
+        ("__Host-mrt3d_refresh", "/")
+    } else {
+        ("mrt3d_refresh", "/v1/session")
+    }
+}
+
+pub fn refresh_name(config: &Config) -> &'static str {
+    refresh(config).0
 }
 
 /// Marks a browser that signed in before; see `limit`. It signs nobody in.
@@ -74,7 +91,7 @@ fn add(response: &mut Response, cookie: &str) {
 }
 
 /// Both last as long as the browser is open; the service decides when a session ends.
-fn add_session(response: &mut Response, config: &Config, access: &str, refresh: &str, life: &str) {
+fn add_session(response: &mut Response, config: &Config, access: &str, token: &str, life: &str) {
     let common = format!("; HttpOnly; SameSite=Lax{}{life}", secure(config));
     let domain = match &config.cookie_domain {
         Some(domain) => format!("; Domain={domain}"),
@@ -84,10 +101,8 @@ fn add_session(response: &mut Response, config: &Config, access: &str, refresh: 
         response,
         &format!("{ACCESS}={access}; Path=/{domain}{common}"),
     );
-    add(
-        response,
-        &format!("{REFRESH}={refresh}; Path={REFRESH_PATH}{common}"),
-    );
+    let (name, path) = refresh(config);
+    add(response, &format!("{name}={token}; Path={path}{common}"));
 }
 
 pub fn set_session(response: &mut Response, config: &Config, access: &str, session: &Session) {

@@ -105,8 +105,48 @@ async fn cookies_are_secure_when_the_service_is() {
         [
             " Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=31536000",
             " Path=/; Domain=example.org; HttpOnly; SameSite=Lax; Secure",
-            " Path=/v1/session; HttpOnly; SameSite=Lax; Secure",
+            " Path=/; HttpOnly; SameSite=Lax; Secure",
         ]
+    );
+    // Another site below the same domain cannot put one of this name in its place.
+    const REFRESH: &str = "__Host-mrt3d_refresh";
+    assert!(answer.set_cookies()[2].starts_with(&format!("{REFRESH}=")));
+    let old = browser.cookie(REFRESH).to_owned();
+    assert_eq!(browser.refresh().await, 204);
+    assert_ne!(browser.cookie(REFRESH), old);
+    // Without the access token every page knows that there is a session.
+    browser.cookies.remove("mrt3d_access");
+    assert_eq!(browser.state().await, "expired");
+    let answer = browser.get("/account").await;
+    let to = answer.location().to_owned();
+    assert!(to.starts_with("/v1/session/resume?"), "{to}");
+    let answer = browser.get(&to).await;
+    assert_eq!(answer.location(), "https://auth.example.org/account");
+    assert_eq!(browser.get("/account").await.status, 200);
+    // One that ended goes to the sign-in page and not in circles.
+    let mut stale = browser.clone();
+    browser.post("/v1/session/sign-out", &[]).await;
+    assert!(
+        browser
+            .cookies
+            .keys()
+            .all(|name| name == "__Host-mrt3d_device")
+    );
+    stale.cookies.remove("mrt3d_access");
+    let to = stale.get("/account").await.location().to_owned();
+    assert!(
+        stale
+            .get(&to)
+            .await
+            .location()
+            .starts_with("/sign-in?problem=ended")
+    );
+    assert!(
+        stale
+            .get("/account")
+            .await
+            .location()
+            .starts_with("/sign-in?return_to=")
     );
     db.drop().await;
 }

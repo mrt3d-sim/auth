@@ -17,6 +17,7 @@ use crate::{
     access::Actor,
     accounts::Person,
     answer, cookies,
+    keys::Claims,
     pages::{self, Visitor},
     return_to,
     server::refusal,
@@ -31,16 +32,25 @@ pub enum Visit {
     SignedOut,
 }
 
+/// Of the first access token that is valid: one that somebody else set does not hide it.
+fn claims(app: &App, headers: &HeaderMap) -> Option<Claims> {
+    cookies::all(headers, cookies::ACCESS).find_map(|token| app.keys.verifier.verify(token))
+}
+
 impl Visit {
     /// `None`: the database does not answer.
     pub async fn of(app: &App, headers: &HeaderMap) -> Option<Self> {
-        let Some(token) = cookies::read(headers, cookies::ACCESS) else {
-            // A browser sends the refresh cookie only to `/v1/session` and below.
-            let refresh = cookies::read(headers, cookies::REFRESH);
-            return Some(refresh.map_or(Self::SignedOut, |_| Self::Renewable));
-        };
-        let Some(claims) = app.keys.verifier.verify(token) else {
-            return Some(Self::Renewable);
+        let Some(claims) = claims(app, headers) else {
+            // On http a browser sends the refresh cookie only to `/v1/session` and below.
+            let names = [cookies::ACCESS, cookies::refresh_name(&app.config)];
+            let any = names
+                .iter()
+                .any(|name| cookies::read(headers, name).is_some());
+            return Some(if any {
+                Self::Renewable
+            } else {
+                Self::SignedOut
+            });
         };
         let person = answer(session::person_of(&app.pool, claims.sid)).await?;
         Some(match person {
@@ -109,7 +119,9 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
     match Visit::of(&app, &headers).await {
         None => unavailable(),
         Some(Visit::SignedOut) => signed_out(),
-        Some(Visit::Renewable) if cookies::read(&headers, cookies::REFRESH).is_none() => {
+        Some(Visit::Renewable)
+            if cookies::read(&headers, cookies::refresh_name(&app.config)).is_none() =>
+        {
             signed_out()
         }
         Some(Visit::Renewable) => Json(json!({ "state": "expired", "user": null })).into_response(),
@@ -156,7 +168,7 @@ pub fn with_session(app: &App, session: &Session, mut response: Response) -> Opt
 
 /// `None`: the database does not answer.
 async fn exchange(app: &App, headers: &HeaderMap) -> Option<Refreshed> {
-    match cookies::read(headers, cookies::REFRESH) {
+    match cookies::read(headers, cookies::refresh_name(&app.config)) {
         Some(token) => answer(session::refresh(&app.pool, &app.limiter, token)).await,
         None => Some(Refreshed::Ended),
     }
@@ -196,7 +208,7 @@ pub async fn resume(State(app): State<App>, visitor: Visitor, headers: HeaderMap
         None => pages::unavailable(&app, &visitor),
         Some(Refreshed::Limited) => sign_in(Some("limit")),
         Some(Refreshed::Ended) => {
-            let had_one = [cookies::ACCESS, cookies::REFRESH]
+            let had_one = [cookies::ACCESS, cookies::refresh_name(&app.config)]
                 .iter()
                 .any(|name| cookies::read(&headers, name).is_some());
             let mut response = sign_in(had_one.then_some("ended"));
@@ -228,10 +240,9 @@ pub async fn sign_out(
     let return_to =
         return_to.and_then(|text| return_to::checked(&text, &app.config.allowed_origins));
 
-    let access = cookies::read(&headers, cookies::ACCESS);
-    let session = access.and_then(|token| app.keys.verifier.verify(token));
-    let refresh = cookies::read(&headers, cookies::REFRESH);
-    let ended = session::end(&app.pool, session.map(|claims| claims.sid), refresh);
+    let session = claims(&app, &headers).map(|claims| claims.sid);
+    let refresh = cookies::read(&headers, cookies::refresh_name(&app.config));
+    let ended = session::end(&app.pool, session, refresh);
     if answer(ended).await.is_none() {
         return pages::unavailable(&app, &visitor);
     }

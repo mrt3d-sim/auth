@@ -231,6 +231,35 @@ async fn a_token_never_has_old_rights_under_a_new_version() {
     db.drop().await;
 }
 
+/// Another site below the same domain can set a cookie of the same name, and browsers send it first when its path fits
+/// better.
+#[tokio::test]
+async fn a_wrong_access_token_does_not_hide_the_right_one() {
+    let Some((db, pool)) = TestDb::with_accounts("two_cookies").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router(&pool));
+    browser.sign_in("edi", RIGHT).await.location();
+    let right = browser.cookie(ACCESS).to_owned();
+    browser.cookies.clear();
+    let both = format!("{ACCESS}=wrong; {ACCESS}={right}");
+    let sent = [("cookie", &*both)];
+    let state = |answer: Answer| answer.json()["state"].as_str().unwrap().to_owned();
+    let answer = browser
+        .send(Method::GET, "/v1/session", &sent, String::new())
+        .await;
+    assert_eq!(state(answer), "signed_in");
+    // Signing out finds the session, too.
+    browser
+        .send(Method::POST, "/v1/session/sign-out", &sent, String::new())
+        .await;
+    let answer = browser
+        .send(Method::GET, "/v1/session", &sent, String::new())
+        .await;
+    assert_eq!(state(answer), "signed_out");
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn resume_refreshes_on_the_way_and_never_goes_in_circles() {
     let Some((db, pool)) = TestDb::with_accounts("resume").await else {
