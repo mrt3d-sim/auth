@@ -25,7 +25,7 @@
   "signed_out.again": "Sign in again",
   "error.back": "Go to sign-in",
   "error.not_found.title": "Page not found",
-  "error.not_found.body": "Check the address, or start again from the sign-in page.",
+  "error.not_found.body": "Check the address, or start again below.",
   "error.origin.title": "Request refused",
   "error.origin.body": "This form did not come from a page of an MRT3D Sim app. Open the sign-in page and try again.",
   "error.bad_form.title": "The form could not be read",
