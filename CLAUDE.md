@@ -14,11 +14,10 @@ Identity service (ADR 0014): accounts, roles and permissions, sign-in for every 
 
 ## Commands
 
-Status: everything of the contract works except Google sign-in.
+Status: everything of the contract works. Sign-in with Google was never tried against Google itself.
 
-- `cargo run` — serve on ports 8083 and 9083 (gRPC); needs `AUTH_POSTGRES_DSN`
+- `cargo run` — serve on ports 8083 and 9083 (gRPC); needs `AUTH_POSTGRES_DSN`, and a signing key or `AUTH_DEV_MODE=true`
 - `cargo run -- user create --login <name> --role <role>`, `-- user set-credentials --login <name>` — hidden prompt on a terminal, else one line from stdin
-- `cargo run -- user import-cms` — copy the accounts of `cms` once
 - `cargo run -- token mint --login <name>` — 10 minute token on stdout; needs `AUTH_SIGNING_KEY` or the key file
 - `cargo run -- key generate` — a value for `AUTH_SIGNING_KEY`
 - `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` — lint
@@ -37,9 +36,10 @@ Full stack: `make up` from `../platform`.
 | `server.rs` | Router, origin check, `no-store`, `App`, `answer` (2 s limit and log for every query) |
 | `pages.rs`, `templates/` | The pages and the sign-in form; `render` sets CSP and language |
 | `link_pages.rs`, `account_page.rs` | Invitations, set-up links and `/forgot`; `/account` |
+| `google.rs`, `google_pages.rs` | The provider, the ID token and the flow cookie; `/google/start`, `/google/callback` and unlinking |
 | `grpc.rs`, `proto.rs`, `proto/` | The 25 calls: they translate between messages and `accounts/`, nothing more |
 | `access.rs` | The rules, each once: `Actor` (who acts), `Change` (a change with its audit rows and events), `Reason` |
-| `accounts/` | `users.rs`, `roles.rs`, `links.rs`: what the admin changes |
+| `accounts/` | `users.rs`, `roles.rs`, `links.rs`: what the admin changes; `linked.rs`: the Google account |
 | `events.rs`, `mail.rs` | RabbitMQ in the background, and the two messages; neither can fail a call |
 | `session_api.rs` | `/v1/session*`, the key set, CORS, `Visit` (who sends a request) |
 | `session.rs` | Start, rotate and end a session |
@@ -60,20 +60,22 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 - No credentials in any file, prompt, commit or log. `.env` is untracked; `.env.example` has names only. Never log the DSN, a key, a token, a code, a cookie, an e-mail address or what somebody typed; people appear as their user id. Types that hold a key or a token have no `Debug` (a test looks).
 - Sign-in wording (decision 220) only under `src/`, `templates/`, `tests/` and `e2e/`; in migrations, docs and CI write around it: "sign-in credentials", `credential_hash`. The scanner also refuses the word with a quoted value beside it, and any identifier with `database` and an underscore after it. Never the older word with "phrase".
 - No sign-up, as a page or as an endpoint; a test asks for the usual addresses.
-- The database is shared. Everything here lives in schema `auth`: write `auth.<table>` in every migration and query. Only `import-cms` reads `cms.users`, and nothing writes to it.
+- The database is shared. Everything here lives in schema `auth`: write `auth.<table>` in every migration and query.
 - Never edit an applied migration; add a new file to `migrations/`. Accounts and audit rows are never deleted; the trigger `last_owner` keeps one owner who can sign in.
 - Every change to an account, a role or a link runs in `access::begin`, one after the other. A change of roles, a
-  disabled and a deleted account also call `announce` with the new version.
+  disabled and a deleted account, and new credentials also have an event with the new version, sent after the commit.
 - `src/proto/` is a copy of the contract; change it there and run `pnpm sync:upstream`.
 - The page of a link logs its route and never the code; `/forgot` answers the same for every name.
 - Every change to what an account may do, its status or its credentials raises `security_version` in the same transaction and writes an audit row. Never credentials, a code, a token or an address in a row.
 - Use SQLx queries checked at run time (`sqlx::query`), not the macros that need a database while compiling.
 - An address from outside goes through `return_to::checked` before it is used in a redirect or a link.
-- Every POST passes the origin check in `server.rs`; a GET changes nothing except `/v1/session/resume`. CORS only for the two routes in `for_scripts`.
+- Every POST passes the origin check in `server.rs`; a GET changes nothing except `/v1/session/resume` and `/google/callback`, which needs its own cookie and `state`. CORS only for the two routes in `for_scripts`.
 - Every action on a page is a form or a link that works without JavaScript; `menu.js` only adds comfort. A refused form comes back with what was typed, except the credentials.
 - UI texts are in `src/i18n/id.json` and `en.json`, both in every page; tests find a missing or unused key. Every page extends `templates/base.html`, which has the header, the language and theme menus and the disclaimer bar (NFR-10, text unchanged).
 - `public/tokens.css` is a copy of `platform/design/tokens.css`; never edit it here.
-- `/healthz` never asks the database; every other endpoint answers within about 2 s.
+- `/healthz` never asks the database; every other endpoint answers within about 2 s, the two for Google within 10 s.
+- Google never makes an account, and only `sub` is stored. Tests and CI never ask Google and have no real client; the mock providers are
+  `tests/common/provider.rs` and `e2e/provider.ts`. The HTTP client blocks: call it only through `Google::away`.
 - Logs: `ts`, `level`, `service`, `msg`, `request_id` (ADR 0012); every 5xx logs its cause. A command logs to stderr, its answer is on stdout.
 - README and other docs carry "Concept/demo — not an official MRT Jakarta product. All operational data is simulated." (decision 204).
 - Actions in CI are pinned by commit SHA with a version comment.
@@ -82,6 +84,6 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 
 ## Requirements
 
-Owned (PRD `AUTH-*`): AUTH-01 to AUTH-08 are done, and the part of AUTH-10 that publishes; AUTH-09 (Google) follows.
+Owned (PRD `AUTH-*`): AUTH-01 to AUTH-09 are done, and the part of AUTH-10 that publishes.
 
 Applicable NFRs: NFR-09 (Indonesian and English), NFR-10 (disclaimer), NFR-13 (no credentials), NFR-14 (public, no hosting), NFR-15 (contract-first), NFR-16 (languages), NFR-17 (runs standalone), NFR-18 (CI: lint, tests, check-secrets), NFR-22 (accessibility).
