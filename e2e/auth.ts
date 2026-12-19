@@ -41,49 +41,53 @@ function startApp(port: number, auth: string, seen: string[][]): Promise<Server>
 
 /** Every test has its own service, app and copy of the database, so the tests can run at the same time. */
 export const test = base.extend<{ stack: Stack }>({
-  stack: async ({}, use, info) => {
-    const port = 4400 + info.parallelIndex;
-    const auth = `http://localhost:${port}`;
-    const app = `http://localhost:${port + 40}`;
-    const database = `test_${info.parallelIndex}`;
-    const name = `auth-e2e-${info.parallelIndex}`;
-    const psql = (db: string, statement: string): string =>
-      docker(['exec', DATABASE, 'psql', '-h', 'localhost', '-U', 'mrt3d', '-d', db, '-Atc', statement]);
-    const remove = (): void => {
-      docker(['rm', '-f', name]);
-      psql('postgres', `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-    };
+  stack: [
+    async ({}, use, info) => {
+      const port = 4400 + info.parallelIndex;
+      const auth = `http://localhost:${port}`;
+      const app = `http://localhost:${port + 40}`;
+      const database = `test_${info.parallelIndex}`;
+      const name = `auth-e2e-${info.parallelIndex}`;
+      const psql = (db: string, statement: string): string =>
+        docker(['exec', DATABASE, 'psql', '-h', 'localhost', '-U', 'mrt3d', '-d', db, '-Atc', statement]);
+      const remove = (): void => {
+        docker(['rm', '-f', name]);
+        psql('postgres', `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      };
 
-    remove();
-    psql('postgres', `CREATE DATABASE ${database} TEMPLATE ${TEMPLATE} STRATEGY FILE_COPY`);
-    const env = [
-      `AUTH_POSTGRES_DSN=${dsn(database)}`,
-      `AUTH_PUBLIC_ORIGIN=${auth}`,
-      `AUTH_ALLOWED_ORIGINS=${app}`,
-      `AUTH_ADMIN_URL=${app}/admin`,
-      `AUTH_HOME_URL=${app}/`,
-      `AUTH_SMTP_URL=smtp://${MAIL}:1025`,
-    ].flatMap((variable) => ['-e', variable]);
-    const publish = ['-p', `127.0.0.1:${port}:8083`];
-    docker(['run', '-d', '--name', name, '--label', NETWORK, '--network', NETWORK, ...publish, ...env, 'auth']);
-    // Docker may accept a connection before the service listens, and then never answer it.
-    const ready = (): Promise<number> =>
-      fetch(`${auth}/readyz`, { signal: AbortSignal.timeout(1000) }).then((r) => r.status, () => 0);
-    await expect.poll(ready, { timeout: 15_000 }).toBe(200);
-    const seen: string[][] = [];
-    const server = await startApp(port + 40, auth, seen);
+      remove();
+      psql('postgres', `CREATE DATABASE ${database} TEMPLATE ${TEMPLATE} STRATEGY FILE_COPY`);
+      const env = [
+        `AUTH_POSTGRES_DSN=${dsn(database)}`,
+        `AUTH_PUBLIC_ORIGIN=${auth}`,
+        `AUTH_ALLOWED_ORIGINS=${app}`,
+        `AUTH_ADMIN_URL=${app}/admin`,
+        `AUTH_HOME_URL=${app}/`,
+        `AUTH_SMTP_URL=smtp://${MAIL}:1025`,
+      ].flatMap((variable) => ['-e', variable]);
+      const publish = ['-p', `127.0.0.1:${port}:8083`];
+      docker(['run', '-d', '--name', name, '--label', NETWORK, '--network', NETWORK, ...publish, ...env, 'auth']);
+      // Docker may accept a connection before the service listens, and then never answer it.
+      const ready = (): Promise<number> =>
+        fetch(`${auth}/readyz`, { signal: AbortSignal.timeout(1000) }).then((r) => r.status, () => 0);
+      await expect.poll(ready, { timeout: 15_000 }).toBe(200);
+      const seen: string[][] = [];
+      const server = await startApp(port + 40, auth, seen);
 
-    await use({
-      auth,
-      app,
-      container: name,
-      seen,
-      sql: (statement) => psql(database, statement),
-    });
-    server.close();
-    server.closeAllConnections();
-    remove();
-  },
+      await use({
+        auth,
+        app,
+        container: name,
+        seen,
+        sql: (statement) => psql(database, statement),
+      });
+      server.close();
+      server.closeAllConnections();
+      remove();
+    },
+    // Docker can take long on a busy machine, which is no fault of the test.
+    { timeout: 60_000 },
+  ],
   baseURL: async ({ stack }, use) => use(stack.auth),
 });
 
