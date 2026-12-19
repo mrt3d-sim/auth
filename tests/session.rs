@@ -417,3 +417,25 @@ async fn only_the_apps_may_read_with_cookies_and_only_two_endpoints() {
     }
     db.drop().await;
 }
+
+/// A change of the account locks the account and then its sessions.
+#[tokio::test]
+async fn signing_out_takes_the_locks_in_the_same_order() {
+    let Some((db, pool)) = TestDb::with_accounts("lock_order").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router(&pool));
+    browser.sign_in("edi", RIGHT).await;
+    let mut change = pool.begin().await.unwrap();
+    sqlx::query("SELECT FROM auth.users WHERE login = 'edi' FOR UPDATE")
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    let late = tokio::spawn(async move { browser.post("/v1/session/sign-out", &[]).await.status });
+    until_one_waits(&pool).await;
+    let end = "UPDATE auth.sessions SET revoked_at = now(), revoke_reason = 'credentials_changed'";
+    sqlx::query(end).execute(&mut *change).await.unwrap();
+    change.commit().await.unwrap();
+    assert_eq!(late.await.unwrap(), 303);
+    db.drop().await;
+}

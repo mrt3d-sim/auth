@@ -312,6 +312,16 @@ pub async fn end(
     refresh: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    // The audit row needs the account. First, because a change of the account locks it before its sessions.
+    sqlx::query(
+        "SELECT FROM auth.users WHERE id IN (SELECT user_id FROM auth.sessions
+          WHERE id = $1 OR id = (SELECT session_id FROM auth.refresh_tokens WHERE token_hash = $2))
+         ORDER BY id FOR KEY SHARE",
+    )
+    .bind(session)
+    .bind(refresh.map(sha256))
+    .execute(&mut *tx)
+    .await?;
     let ended: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE auth.sessions SET revoked_at = now(), revoke_reason = 'sign_out'
           WHERE revoked_at IS NULL AND (id = $1
