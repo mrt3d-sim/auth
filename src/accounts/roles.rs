@@ -84,6 +84,31 @@ pub async fn get(db: &mut PgConnection, actor: &Actor, code: &str) -> Result<Rol
     Ok(find(db, code).await?.ok_or(Reason::NotFound)?)
 }
 
+/// Words in the addresses of the admin, where the code of a role would mean another page (decision 248). The list is
+/// the one at `CreateRole` in the proto.
+const RESERVED: [&str; 20] = [
+    "access",
+    "account",
+    "apply",
+    "audit",
+    "content",
+    "delete",
+    "disable",
+    "documents",
+    "edit",
+    "enable",
+    "invitations",
+    "matrix",
+    "new",
+    "publish",
+    "releases",
+    "restore",
+    "revisions",
+    "revoke",
+    "roles",
+    "users",
+];
+
 fn valid_code(code: &str) -> bool {
     (2..=32).contains(&code.len())
         && code.starts_with(|c: char| c.is_ascii_lowercase())
@@ -132,6 +157,9 @@ pub async fn create(
     change.actor.needs("roles.create")?;
     if !valid_code(code) {
         return Err(Reason::InvalidCode.into());
+    }
+    if RESERVED.contains(&code) {
+        return Err(Reason::ReservedCode.into());
     }
     let name = normal_name(name)?;
     known_permissions(&mut change.db, permissions).await?;
@@ -278,4 +306,19 @@ pub async fn update_permissions(
         }
     }
     Ok((roles, holders.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reserved_codes_are_those_of_the_contract() {
+        let proto = include_str!("../proto/mrt3d/auth/v1/auth.proto").replace("\n  //", "");
+        let start = "`reserved_code` for a word that is part of an address of the admin: ";
+        let (_, list) = proto.split_once(start).unwrap();
+        let (list, _) = list.split_once('.').unwrap();
+        assert_eq!(list.split(", ").collect::<Vec<_>>(), RESERVED);
+        assert!(RESERVED.iter().all(|code| valid_code(code)));
+    }
 }

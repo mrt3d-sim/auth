@@ -33,8 +33,8 @@
 //     NOT_FOUND            not_found
 //     ALREADY_EXISTS       login_taken, email_taken, code_taken
 //     FAILED_PRECONDITION  last_owner, self_forbidden, role_locked, role_in_use, not_active
-//     INVALID_ARGUMENT     invalid_login, invalid_email, invalid_display_name, invalid_code, invalid_name,
-//                          invalid_page, invalid_query, unknown_role, unknown_permission, no_role
+//     INVALID_ARGUMENT     invalid_login, invalid_email, invalid_display_name, invalid_code, reserved_code,
+//                          invalid_name, invalid_page, invalid_query, unknown_role, unknown_permission, no_role
 //   UNAVAILABLE (the database does not answer) and OUT_OF_RANGE (a message over 64 KiB) have no reason.
 //   `not_active` also answers a change to an account that is deleted or an invitation that is no longer
 //   open; `unknown_role` also answers a filter. Disabling, deleting or revoking twice is not an error.
@@ -339,7 +339,9 @@ service RoleService {
   // Needs `roles.view`.
   rpc GetRole(GetRoleRequest) returns (GetRoleResponse);
 
-  // Needs `roles.create`.
+  // Needs `roles.create`. Refused with `reserved_code` for a word that is part of an address of the admin:
+  // access, account, apply, audit, content, delete, disable, documents, edit, enable, invitations, matrix,
+  // new, publish, releases, restore, revisions, revoke, roles, users.
   rpc CreateRole(CreateRoleRequest) returns (CreateRoleResponse);
 
   // Needs `roles.update`. The name only; the code never changes. Refused with `role_locked` for `owner`.

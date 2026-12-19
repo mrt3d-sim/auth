@@ -1286,6 +1286,8 @@ async fn roles_are_made_renamed_and_removed() {
         ("x", "N", INVALID, "invalid_code"),
         ("2x", "N", INVALID, "invalid_code"),
         ("Night", "N", INVALID, "invalid_code"),
+        ("new", "N", INVALID, "reserved_code"),
+        ("matrix", "N", INVALID, "reserved_code"),
         (&*"x".repeat(33), "N", INVALID, "invalid_code"),
         ("night", " ", INVALID, "invalid_name"),
         ("night", &"x".repeat(61), INVALID, "invalid_name"),

@@ -49,6 +49,7 @@ impl Reason {
             Self::InvalidEmail => (Code::InvalidArgument, "invalid_email"),
             Self::InvalidDisplayName => (Code::InvalidArgument, "invalid_display_name"),
             Self::InvalidCode => (Code::InvalidArgument, "invalid_code"),
+            Self::ReservedCode => (Code::InvalidArgument, "reserved_code"),
             Self::InvalidName => (Code::InvalidArgument, "invalid_name"),
             Self::InvalidPage => (Code::InvalidArgument, "invalid_page"),
             Self::InvalidQuery => (Code::InvalidArgument, "invalid_query"),

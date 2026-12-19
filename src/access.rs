@@ -35,6 +35,7 @@ pub enum Reason {
     InvalidEmail,
     InvalidDisplayName,
     InvalidCode,
+    ReservedCode,
     InvalidName,
     InvalidPage,
     InvalidQuery,
