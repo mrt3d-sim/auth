@@ -69,7 +69,7 @@ for (const javaScriptEnabled of [true, false]) {
       await expect(page.getByRole('alert')).toContainText('salah');
       await page.locator('#current').fill(first);
       await fillNew(page, second);
-      await expect(page.getByRole('status')).toContainText('Kata sandi diganti');
+      await expect(page.getByRole('status')).toContainText('Kata sandi baru disimpan');
       await page.getByRole('link', { name: 'Kembali ke aplikasi' }).click();
       await expect(page).toHaveURL(/\/view\?a=1.*#part$/);
       expect(stack.seen.at(-1)).toContain('mrt3d_access');

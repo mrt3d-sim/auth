@@ -4,7 +4,8 @@ import { DISCLAIMER_EN, DISCLAIMER_ID, type Stack, expect, fillNew, fillSignIn, 
 
 /** Every page, and every state that only a problem shows. */
 async function everyPage(page: Page, stack: Stack, look: (name: string) => Promise<void>): Promise<void> {
-  const paths = ['/sign-in', '/sign-in?problem=ended', '/signed-out', '/nope', '/forgot', '/forgot?done=sent'];
+  const paths = ['/sign-in', '/sign-in?problem=google_unknown', '/signed-out', '/nope', '/forgot', '/forgot?done=sent'];
+  paths.push('/google/callback');
   for (const path of paths) {
     await page.goto(path);
     await look(path);
@@ -16,7 +17,7 @@ async function everyPage(page: Page, stack: Stack, look: (name: string) => Promi
     await page.locator('#again').evaluate((field) => field.removeAttribute('required'));
     if (kind === 'invitations') await page.locator('#display_name').fill('Nia');
     await page.locator('#password').fill('long enough for the rule');
-    await page.locator('form .btn').click();
+    await page.locator('form .btn-primary').click();
     await expect(page.getByRole('alert')).toBeVisible();
     await look(`${kind} refused`);
     stack.sql(`UPDATE auth.${kind === 'setup' ? 'setup_links' : kind} SET revoked_at = now()`);
@@ -30,6 +31,15 @@ async function everyPage(page: Page, stack: Stack, look: (name: string) => Promi
     await page.goto(path);
     await look('account');
   }
+  // Linked, then with Google alone: first credentials, and later the way to them.
+  for (const change of ["google_sub = 'a'", 'credential_hash = NULL']) {
+    stack.sql(`UPDATE auth.users SET ${change} WHERE login = 'operator'`);
+    await page.goto('/account?problem=google_last');
+    await look(`account ${change}`);
+  }
+  stack.sql("UPDATE auth.sessions SET method = 'google'");
+  await page.goto('/account');
+  await look('account without credentials');
   await page.context().clearCookies({ name: 'mrt3d_access' });
   await page.goto('/sign-in');
   for (let tries = 0; tries < 6; tries++) {
@@ -39,7 +49,7 @@ async function everyPage(page: Page, stack: Stack, look: (name: string) => Promi
   }
   await look('limit');
   await page.locator('#login').evaluate((field) => field.remove());
-  await page.locator('form .btn').click();
+  await page.locator('form .btn-primary').click();
   await look('bad form');
   stack.sql('ALTER TABLE auth.users RENAME TO away');
   await page.goto('/sign-in');
@@ -162,7 +172,7 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   await press('Tab');
   await page.keyboard.type(process.env['AUTH_E2E_INPUT'] ?? '');
   await press('Tab');
-  await expect(page.locator('form .btn')).toBeFocused();
+  await expect(page.locator('form .btn-primary')).toBeFocused();
   await press('Enter');
   await page.waitForURL(`${stack.app}/admin`);
 });

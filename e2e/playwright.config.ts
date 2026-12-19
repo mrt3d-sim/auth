@@ -18,6 +18,6 @@ export default defineConfig({
       use: { browserName: 'chromium' as const, viewport: { width, height } },
     })),
     // Another engine has other rules for cookies and redirects.
-    { name: 'webkit', testMatch: 'flow.spec.ts', use: { browserName: 'webkit' as const } },
+    { name: 'webkit', testMatch: ['flow.spec.ts', 'google.spec.ts'], use: { browserName: 'webkit' as const } },
   ],
 });

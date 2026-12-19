@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { type IncomingMessage, type Server, createServer } from 'node:http';
 import { type Page, test as base, expect } from '@playwright/test';
 import { DATABASE, MAIL, NETWORK, TEMPLATE, docker, dsn } from './docker.ts';
+import { CLIENT, type Provider, startProvider } from './provider.ts';
 
 export { expect };
 
@@ -17,6 +18,8 @@ export interface Stack {
   container: string;
   /** The names of the cookies that came with each page load of the app. */
   seen: string[][];
+  /** Plays Google. */
+  google: Provider;
   /** One statement on the database of this test. */
   sql(statement: string): string;
 }
@@ -57,6 +60,7 @@ export const test = base.extend<{ stack: Stack }>({
 
       remove();
       psql('postgres', `CREATE DATABASE ${database} TEMPLATE ${TEMPLATE} STRATEGY FILE_COPY`);
+      const google = await startProvider(port + 60);
       const env = [
         `AUTH_POSTGRES_DSN=${dsn(database)}`,
         `AUTH_PUBLIC_ORIGIN=${auth}`,
@@ -64,9 +68,13 @@ export const test = base.extend<{ stack: Stack }>({
         `AUTH_ADMIN_URL=${app}/admin`,
         `AUTH_HOME_URL=${app}/`,
         `AUTH_SMTP_URL=smtp://${MAIL}:1025`,
+        `AUTH_GOOGLE_ISSUER=${google.issuer}`,
+        `AUTH_GOOGLE_CLIENT_ID=${CLIENT}`,
+        `AUTH_GOOGLE_CLIENT_KEY=${google.key}`,
       ].flatMap((variable) => ['-e', variable]);
-      const publish = ['-p', `127.0.0.1:${port}:8083`];
-      docker(['run', '-d', '--name', name, '--label', NETWORK, '--network', NETWORK, ...publish, ...env, 'auth']);
+      // Inside the container the name is this machine, as it is in the browser.
+      const reach = ['-p', `127.0.0.1:${port}:8083`, '--add-host', `${google.host}:host-gateway`];
+      docker(['run', '-d', '--name', name, '--label', NETWORK, '--network', NETWORK, ...reach, ...env, 'auth']);
       // Docker may accept a connection before the service listens, and then never answer it.
       const ready = (): Promise<number> =>
         fetch(`${auth}/readyz`, { signal: AbortSignal.timeout(1000) }).then((r) => r.status, () => 0);
@@ -79,10 +87,13 @@ export const test = base.extend<{ stack: Stack }>({
         app,
         container: name,
         seen,
+        google,
         sql: (statement) => psql(database, statement),
       });
-      server.close();
-      server.closeAllConnections();
+      for (const one of [server, google.server]) {
+        one.close();
+        one.closeAllConnections();
+      }
       remove();
     },
     // Docker can take long on a busy machine, which is no fault of the test.
