@@ -1,0 +1,20 @@
+# Rust
+/target/
+
+# End-to-end tests and temporary files
+node_modules/
+/e2e/test-results/
+/work/
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Claude local
+.claude/settings.local.json

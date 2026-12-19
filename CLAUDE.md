@@ -1,0 +1,78 @@
+# auth
+
+> Concept/demo — not an official MRT Jakarta product. All operational data is simulated.
+
+## Purpose
+
+Identity service (ADR 0014): accounts, roles and permissions, sign-in for every app, sessions, and signed access tokens that `api` and `cms` verify. It hosts every page on which a person types credentials. Managing accounts happens in the admin of `cms`.
+
+## Stack
+
+- Rust, one crate, one binary: Axum, Askama templates, SQLx, PostgreSQL. No WASM and no JavaScript framework. Go in simulator and api; Rust in cms and auth (NFR-16).
+- Exact crate versions in `Cargo.toml` (the same as in `cms` where both use one), committed `Cargo.lock`, toolchain in `rust-toolchain.toml`. The version of Rust also stands in `Dockerfile` and `SETUP.md`; change them together.
+- `e2e/` is test tooling only: Playwright in strict TypeScript, pnpm, Node 24 or newer.
+
+## Commands
+
+Status: accounts on the command line, sign-in, sessions, tokens and the key set work. Not yet: gRPC, invitations, set-up links, mail, events, Google, the account page.
+
+- `cargo run` — serve on port 8083; needs `AUTH_POSTGRES_DSN`
+- `cargo run -- user create --login <name> --role <role>`, `-- user set-credentials --login <name>` — hidden prompt on a terminal, else one line from stdin
+- `cargo run -- user import-cms` — copy the accounts of `cms` once
+- `cargo run -- token mint --login <name>` — 10 minute token on stdout; needs `AUTH_SIGNING_KEY`
+- `cargo run -- key generate` — a value for `AUTH_SIGNING_KEY`
+- `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` — lint
+- `cargo test --locked` — tests; the variables are in SETUP.md, with a way to run all of this in a container when Rust is not installed
+- `cargo deny check` — advisories and licences
+- `docker build -t auth .` — image
+- `cd e2e && pnpm e2e` — the image `auth` in Chromium and WebKit; `pnpm typecheck`; `pnpm sync:upstream [--check]` — tokens and mark from the siblings
+- `bash ../platform/scripts/check-secrets.sh .` — run before every commit
+
+Full stack: `make up` from `../platform`.
+
+## Modules
+
+| File | Holds |
+|---|---|
+| `server.rs` | Router, origin check, `no-store`, `App`, `answer` (2 s limit and log for every query) |
+| `pages.rs`, `templates/` | The pages and the sign-in form; `render` sets CSP and language |
+| `session_api.rs` | `/v1/session*`, the key set, CORS, `Visit` (who sends a request) |
+| `session.rs` | Start, rotate and end a session |
+| `accounts.rs` | `Person` with permissions, what the command line changes |
+| `keys.rs`, `cookies.rs`, `return_to.rs`, `limit.rs`, `hash.rs`, `audit.rs` | One job each |
+| `i18n/`, `icons.rs`, `assets.rs`, `head.js`, `public/` | Texts, pictures and files of the pages |
+| `main.rs`, `config.rs`, `log.rs` | Command line, settings, log lines |
+
+## Contracts
+
+- `../platform/contracts/auth/` in the private companion repo `platform` (members only). Never edit it here and never invent a field; change it in `platform` first, then here.
+- `tests/contract.rs` validates real answers against `openapi.yaml`, fails when an endpoint or status code is not covered, and checks the token fixtures that `cms` and `api` use too.
+
+Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/decisions/0014-auth-service.md`, `docs/DESIGN.md`.
+
+## Rules
+
+- No credentials in any file, prompt, commit or log. `.env` is untracked; `.env.example` has names only. Never log the DSN, a key, a token, a code, a cookie, an e-mail address or what somebody typed; people appear as their user id. Types that hold a key or a token have no `Debug` (a test looks).
+- Sign-in wording (decision 220) only under `src/`, `templates/`, `tests/` and `e2e/`; in migrations, docs and CI write around it: "sign-in credentials", `credential_hash`. The scanner also refuses the word with a quoted value beside it, and any identifier with `database` and an underscore after it. Never the older word with "phrase".
+- No sign-up, as a page or as an endpoint; a test asks for the usual addresses.
+- The database is shared. Everything here lives in schema `auth`: write `auth.<table>` in every migration and query. Only `import-cms` reads `cms.users`, and nothing writes to it.
+- Never edit an applied migration; add a new file to `migrations/`. Accounts and audit rows are never deleted; the trigger `last_owner` keeps one owner who can sign in.
+- Every change to what an account may do, its status or its credentials raises `security_version` in the same transaction and writes an audit row. Never credentials, a code, a token or an address in a row.
+- Use SQLx queries checked at run time (`sqlx::query`), not the macros that need a database while compiling.
+- An address from outside goes through `return_to::checked` before it is used in a redirect or a link.
+- Every POST passes the origin check in `server.rs`; a GET changes nothing except `/v1/session/resume`. CORS only for the two routes in `for_scripts`.
+- Every action on a page is a form or a link that works without JavaScript; `menu.js` only adds comfort. A refused form comes back with what was typed, except the credentials.
+- UI texts are in `src/i18n/id.json` and `en.json`, both in every page; tests find a missing or unused key. Every page extends `templates/base.html`, which has the header, the language and theme menus and the disclaimer bar (NFR-10, text unchanged).
+- `public/tokens.css` is a copy of `platform/design/tokens.css`; never edit it here.
+- `/healthz` never asks the database; every other endpoint answers within about 2 s.
+- Logs: `ts`, `level`, `service`, `msg`, `request_id` (ADR 0012); every 5xx logs its cause. A command logs to stderr, its answer is on stdout.
+- README and other docs carry "Concept/demo — not an official MRT Jakarta product. All operational data is simulated." (decision 204).
+- Actions in CI are pinned by commit SHA with a version comment.
+- Conventional Commits (`feat(scope):`, `fix:`, `chore:`, `docs:`), subject under 72 characters, one logical change per commit, no `Co-Authored-By`.
+- Public repo; no deploy, no hosting.
+
+## Requirements
+
+Owned (PRD `AUTH-*`): AUTH-01 (HTTP part), AUTH-02, AUTH-03, AUTH-06, AUTH-07 (for what exists) and AUTH-08 are done; AUTH-04, AUTH-05 (beyond the last owner), AUTH-09 and AUTH-10 follow.
+
+Applicable NFRs: NFR-09 (Indonesian and English), NFR-10 (disclaimer), NFR-13 (no credentials), NFR-14 (public, no hosting), NFR-15 (contract-first), NFR-16 (languages), NFR-17 (runs standalone), NFR-18 (CI: lint, tests, check-secrets), NFR-22 (accessibility).

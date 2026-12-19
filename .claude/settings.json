@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Read", "Glob", "Grep",
+      "Edit(./**)", "Write(./**)",
+      "Bash(git status)", "Bash(git status *)",
+      "Bash(git log --oneline*)",
+      "Bash(git diff --stat*)",
+      "Bash(bash ../platform/scripts/check-secrets.sh .)",
+      "Bash(bash ../platform/scripts/check-doc.sh *)"
+    ],
+    "deny": [
+      "Edit(.git/**)", "Write(.git/**)",
+      "Edit(.claude/**)", "Write(.claude/**)",
+      "Edit(../platform/scripts/**)", "Write(../platform/scripts/**)",
+      "Edit(../*/.claude/**)", "Write(../*/.claude/**)",
+      "Edit(../*/.git/**)", "Write(../*/.git/**)",
+      "Bash(git push --force*)", "Bash(git push -f*)",
+      "Bash(git commit --no-verify*)", "Bash(git commit -n*)",
+      "Bash(git reset --hard*)",
+      "Bash(git * --output*)", "Bash(git * --ext-diff*)",
+      "Bash(gh repo edit*)", "Bash(gh repo create*)",
+      "Bash(rm -rf*)"
+    ]
+  }
+}
