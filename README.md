@@ -1,6 +1,6 @@
 # auth
 
-Identity service of MRT3D Sim, in Rust: one sign-in for every app, roles and permissions, and signed tokens.
+Identity service of MRT3D Sim, in Rust: one sign-in for the apps that need an account, roles and permissions, and signed tokens.
 
 > **Concept/demo — not an official MRT Jakarta product. All operational data is simulated.**
 
