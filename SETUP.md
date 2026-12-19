@@ -79,7 +79,7 @@ docker run --rm --network auth-test -v "$(dirname "$PWD")":/w -w "/w/$(basename 
 Licences and advisories: `brew install cargo-deny`, then `cargo deny check`. CI runs it too.
 
 The pages in a browser (Docker, Node 24 or newer and pnpm; it starts its own PostgreSQL and Mailpit, services on the ports from 4400 and small apps
-on the ports from 4440, Mailpit on 4480, and removes them, but tests the image `auth`, so build that first):
+on the ports from 4440, a provider that plays Google from 4460, Mailpit on 4480, and removes them, but tests the image `auth`, so build that first):
 
 ```bash
 docker build -t auth .
@@ -95,3 +95,19 @@ Clean up: `docker rm -f -v auth-testdb auth-testmail auth-testmq && docker netwo
 ```bash
 bash ../platform/scripts/check-secrets.sh .
 ```
+
+## 5. Sign-in with Google (optional)
+
+Everything else works without it, and no test needs it. To switch it on:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), in a project of your own, fill in the consent screen. It
+   needs no scopes beyond `openid` and `email`. While it is in testing, add every Google account that may sign in as a test user.
+2. Create an OAuth client of the type "Web application". Authorized redirect URI, exactly:
+   `http://localhost:8083/google/callback`. When hosted: `AUTH_PUBLIC_ORIGIN` and then `/google/callback`.
+   It needs no JavaScript origin.
+3. Put the client ID into `AUTH_GOOGLE_CLIENT_ID` and the key that belongs to it into `AUTH_GOOGLE_CLIENT_KEY`, in the untracked `.env`,
+   and start the service again. In the compose stack that is the `.env` of `platform`.
+4. Sign in with your username, open <http://localhost:8083/account> and link your Google account. From then on the button on the
+   sign-in page works for you.
+
+With only one of the two set, the service does not start and says so.

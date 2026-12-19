@@ -29,7 +29,8 @@ How it fits:
 ## Status
 
 Works: accounts on the command line, sign-in, sessions, tokens, the key set, the gRPC interface for the admin, invitations and
-set-up links by mail, the account page, events, the audit log. Next: Google sign-in.
+set-up links by mail, the account page, events, the audit log, and sign-in with Google. The last one is tested only
+against a provider of our own, never against Google itself.
 
 ## Run it
 
@@ -77,6 +78,8 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 | `AUTH_SMTP_URL` | none | Mail server, `smtp://<host>:<port>`, without TLS and credentials. Empty: no mail, and an admin hands the link over |
 | `AUTH_MAIL_FROM` | `mrt3d-sim@localhost` | Sender of the messages |
 | `AUTH_AMQP_URL` | none | RabbitMQ, `amqp://…`. Empty: no events |
+| `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_KEY` | none | The client for sign-in with Google ([SETUP.md](SETUP.md), section 5). Both or none. Without them there is no button, and the routes answer 404 |
+| `AUTH_GOOGLE_ISSUER` | `https://accounts.google.com` | Only for tests, which have a provider of their own. `http` only on localhost |
 
 A missing DSN or an invalid value stops the process with exit code 1 and one log line that names the variable.
 
@@ -104,11 +107,19 @@ refresh by themselves. A key that the service made goes away with its container.
 - **Pages** are HTML from the server, in Indonesian and English, light and dark, down to 390 px. They work without JavaScript;
   a small script adds the language and theme menus.
 - **Links** for an invitation or for new credentials work once. An admin gets one for 72 hours, the page `/forgot` mails one for an hour. The
-  code is 32 random bytes; the database has only its hash, and the log only the route.
+  code is 32 random bytes; the database has only its hash, and the log only the route. A link from `/forgot` stands beside one that an
+  admin made and never ends it, because anybody can ask for one.
 - **`/forgot`** gives the same answer for every name, in the same time: 3 messages per name and then one in 10 minutes, over all 20 and then
   one per minute. Without a mail server the page names an owner instead.
-- **`/account`** is for everybody who is signed in: display name, credentials (the old ones are asked, all other sessions end), and the
-  open sessions.
+- **`/account`** is for everybody who is signed in: display name, credentials (the old ones are asked, all other sessions end), the
+  Google account, and the open sessions.
+- **Google** signs in an account that is linked, and never makes one: an unknown Google account gets a sentence, and nothing about it is
+  stored. Linking needs another key: an open session, an invitation (the address that Google has verified must be the invited one) or a
+  set-up link. Only `sub` is stored. Unlinking ends all other sessions, and is refused when Google is the last way in. An account with
+  Google alone can choose its first credentials within 15 minutes after a sign-in with Google.
+- **The way to Google** is the authorization code flow with PKCE (S256), `state` and `nonce`. A signed cookie holds them for 10 minutes
+  together with what the person wants; it works once. The ID token is checked for signature (RS256, keys of the provider, kept for an
+  hour), issuer, audience, expiry, time of issue and nonce. A restart of `auth` ends the sign-ins that are at Google at that moment.
 - **Return address:** parsed as a URL; its origin must be one of the apps (or it is `/account`), otherwise the start page is used.
 - **Stored** is an Argon2id hash (64 MiB, 3 rounds). An unknown username costs the same time and gets the same answer.
 - **Limit:** per username 5 attempts and then one per minute, over all 30 and then one per 5 seconds. It slows down and never
@@ -135,6 +146,7 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | `user.roles_changed` | With `added` and `removed` |
 | `user.disabled`, `user.enabled`, `user.deleted` | Status. A deleted account keeps its username and its rows |
 | `user.credentials_changed` | On the account page, by a set-up link or on the command line |
+| `user.google_linked`, `user.google_unlinked` | On the account page; linked also by an invitation or a set-up link |
 | `setup_link.created` | By an admin, or on `/forgot` (then without an actor) |
 | `role.created`, `role.renamed`, `role.deleted` | Roles |
 | `role.permissions_changed` | With `added` and `removed` |
@@ -152,6 +164,8 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | Database not there at start | Retries a refused connection for 30 s, then exits with code 1 |
 | Database goes away later | `/healthz` 200, `/readyz` 503, pages say so. It recovers without a restart |
 | Database hangs | Every answer within about 2 s |
+| Google does not answer | The person gets a sentence after 3 s, at most 8 s; every other way to sign in works |
+| Google settings removed | Accounts with Google alone cannot sign in; give them a set-up link or use the command line |
 | Mail server not there | The call works and answers `email_sent: false`; the log says why, without the address |
 | RabbitMQ not there | Nothing waits for it. One warning, a new try every 5 s, and the events until then are lost |
 | SIGTERM or SIGINT | Finishes open requests for up to 5 s, then exits with code 0 |
@@ -165,7 +179,7 @@ The contract lives in the private companion repo `platform` (members only) and i
 
 `cargo test` runs everything; tests that need PostgreSQL, Mailpit, RabbitMQ or the contract are skipped when those are missing.
 [SETUP.md](SETUP.md) has the commands, also without a Rust installation. `e2e/` runs the real image in Chromium at three sizes and
-in WebKit, with a small app on another port: there and back, invitations and links by mail, with and
+in WebKit, with a small app on another port and a provider that plays Google: there and back, invitations and links by mail, with and
 without JavaScript, by keyboard, and axe on every page.
 
 ## Licence
