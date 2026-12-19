@@ -749,7 +749,12 @@ async fn a_set_up_link_takes_google_too_and_an_account_without_a_name_gets_its_u
     assert_eq!(browser.state().await, "signed_in");
     assert_eq!(before.state().await, "signed_out");
     assert_eq!(browser.get(&format!("/setup/{code}")).await.status, 410);
-    assert_eq!(actions(&pool, "edi").await, ["user.google_linked"]);
+    // The old credentials are gone with it.
+    assert_eq!(
+        actions(&pool, "edi").await,
+        ["user.google_linked", "user.credentials_changed"]
+    );
+    assert_eq!(before.sign_in("edi", RIGHT).await.status, 401);
 
     // Used up by somebody else while the person was at Google.
     let code = new_link(&pool, "invitations", "nia").await;
@@ -777,6 +782,64 @@ async fn a_set_up_link_takes_google_too_and_an_account_without_a_name_gets_its_u
         let answer = browser.post("/google/start", &fields).await;
         assert_eq!(answer.status, status, "{fields:?}");
     }
+    db.drop().await;
+}
+
+/// Whoever had the other way in, for example a thief who linked a Google account, must not keep it.
+#[tokio::test]
+async fn a_set_up_link_leaves_only_the_way_in_that_was_chosen() {
+    let Some((db, pool, provider, app)) = start("one_way").await else {
+        return;
+    };
+    let ways = "SELECT concat_ws(' ', CASE WHEN credential_hash IS NOT NULL THEN 'credentials' END, google_sub)
+        FROM auth.users WHERE login = 'edi'";
+    let says = "Cara masuk lain ke akun ini dihapus";
+    let mut browser = Browser::new(&auth::router(app));
+
+    // Own credentials stand beside the button for Google.
+    let code = new_link(&pool, "setup", "edi").await;
+    let html = browser.get(&format!("/setup/{code}")).await.text;
+    assert!(
+        html.contains(says) && html.contains("Any other way to sign in to this account is removed")
+    );
+    let without = router(&pool);
+    let html = Browser::new(&without)
+        .get(&format!("/setup/{code}"))
+        .await
+        .text;
+    assert!(!html.contains(says), "nothing but credentials is there");
+
+    give(&pool, "edi", "thief").await;
+    assert_eq!(texts(&pool, ways).await, ["credentials thief"]);
+    let html = Browser::new(&without)
+        .get(&format!("/setup/{code}"))
+        .await
+        .text;
+    assert!(html.contains(says), "also when Google is off");
+    let fields = [("password", NEW), ("again", NEW)];
+    let answer = browser.post(&format!("/setup/{code}"), &fields).await;
+    assert_eq!(answer.status, 303);
+    assert_eq!(texts(&pool, ways).await, ["credentials"]);
+    let answer = sign_in(&mut Browser::new(&browser.app), &provider, "thief").await;
+    assert_eq!(answer.location(), "/sign-in?problem=google_unknown");
+
+    let code = new_link(&pool, "setup", "edi").await;
+    let to = press(&mut browser, &[("code", &*code), ("intent", "setup")]).await;
+    let back = provider.approve(&to, EDI, "any@example.org");
+    browser.get(&back).await.location();
+    assert_eq!(texts(&pool, ways).await, [EDI]);
+    assert_eq!(browser.sign_in("edi", NEW).await.status, 401);
+    let rows = "SELECT action || ' ' || detail FROM auth.audit_log WHERE action LIKE 'user.%'
+        AND action <> 'user.created' ORDER BY id";
+    assert_eq!(
+        texts(&pool, rows).await,
+        [
+            "user.credentials_changed {}",
+            "user.google_unlinked {}",
+            "user.google_linked {}",
+            r#"user.credentials_changed {"removed": true}"#,
+        ]
+    );
     db.drop().await;
 }
 

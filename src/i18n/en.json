@@ -51,6 +51,7 @@
   "setup.intro": "For your account in every MRT3D Sim app.",
   "setup.submit": "Save and sign in",
   "setup.note": "All older sessions of this account end.",
+  "setup.other_way": "Any other way to sign in to this account is removed.",
   "google.sign_in": "Sign in with Google",
   "google.again": "Sign in with Google again",
   "google.title": "Google account",

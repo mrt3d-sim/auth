@@ -199,6 +199,10 @@ pub async fn update(
     .bind(email)
     .execute(&mut *change.db)
     .await?;
+    if changed.contains(&"email") {
+        // One may be on its way to the old address.
+        links::revoke_setup(&mut change.db, id, false).await?;
+    }
     let detail = json!({ "changed": changed });
     let target = id.to_string();
     change
@@ -275,6 +279,7 @@ pub async fn disable(change: &mut Change, id: &str) -> Result<User, Refusal> {
     }
     set_status(change, id, "disabled").await?;
     session::revoke(&mut change.db, id, Which::All, "disabled").await?;
+    links::revoke_setup(&mut change.db, id, false).await?;
     find(&mut *change.db, id).await
 }
 

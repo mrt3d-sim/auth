@@ -54,6 +54,8 @@ struct OpenLink<'a> {
     problem: Option<&'a str>,
     /// The code of the link, when the page has a button for Google.
     google: Option<&'a str>,
+    /// Using the link takes another way in away, or can do so.
+    other_way: bool,
 }
 
 fn show(
@@ -74,6 +76,7 @@ fn show(
             display_name,
             problem,
             google: app.google.is_some().then_some(code),
+            other_way: found.google_linked || (found.credentials_set && app.google.is_some()),
         }
     })
 }
@@ -84,10 +87,14 @@ fn over(app: &App, visitor: &Visitor, state: &str) -> Response {
 }
 
 async fn find(app: &App, kind: &str, code: &str) -> Option<Option<Found>> {
-    match kind {
-        "invitation" => answer(links::invitation_by_code(&app.pool, code)).await,
-        _ => answer(links::setup_by_code(&app.pool, code)).await,
-    }
+    let look = async {
+        let mut db = app.pool.acquire().await?;
+        match kind {
+            "invitation" => links::invitation_by_code(&mut db, code).await,
+            _ => links::setup_by_code(&mut db, code).await,
+        }
+    };
+    answer(look).await
 }
 
 /// The link, or the page that says why there is none.
@@ -302,7 +309,7 @@ pub async fn forgot(
     if let Some((user, login, email)) = account {
         let app = app.clone();
         spawn(async move {
-            let Some(link) = answer(links::forgotten(&app.pool, user)).await else {
+            let Some(Some(link)) = answer(links::forgotten(&app.pool, user, &email)).await else {
                 return;
             };
             let letter = Letter {

@@ -239,37 +239,69 @@ pub struct Found {
     pub email: Option<String>,
     /// `open`, `used`, `expired` or `revoked`.
     pub state: String,
+    /// What the account of a set-up link has to sign in with.
+    #[sqlx(default)]
+    pub credentials_set: bool,
+    #[sqlx(default)]
+    pub google_linked: bool,
+    maker: Option<Uuid>,
+    /// The permissions of the account, or of the offered roles.
+    gives: Vec<String>,
+}
+
+/// A link whose maker could not do the same now counts as revoked, and no page says more than that.
+async fn while_maker(
+    db: &mut PgConnection,
+    found: Option<Found>,
+    rights: &[&str],
+) -> Result<Option<Found>, sqlx::Error> {
+    let Some(mut found) = found else {
+        return Ok(None);
+    };
+    if found.state == "open" && !access::could_do(db, found.maker, rights, &found.gives).await? {
+        found.state = "revoked".into();
+    }
+    Ok(Some(found))
 }
 
 /// `None`: there was never such a link.
 pub async fn setup_by_code(
-    db: impl PgExecutor<'_>,
+    db: &mut PgConnection,
     code: &str,
 ) -> Result<Option<Found>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT u.login, NULL AS email,
+    let found = sqlx::query_as(
+        "SELECT u.login, NULL AS email, l.created_by AS maker, u.credential_hash IS NOT NULL AS credentials_set,
+                u.google_sub IS NOT NULL AS google_linked,
+                ARRAY(SELECT p.permission_code FROM auth.user_roles r JOIN auth.role_permissions p USING (role_code)
+                       WHERE r.user_id = u.id) AS gives,
                 CASE WHEN l.used_at IS NOT NULL THEN 'used' WHEN l.revoked_at < l.expires_at THEN 'revoked'
                      WHEN l.expires_at <= now() THEN 'expired' WHEN u.status <> 'active' THEN 'revoked'
                      ELSE 'open' END AS state
            FROM auth.setup_links l JOIN auth.users u ON u.id = l.user_id WHERE l.code_hash = $1",
     )
     .bind(sha256(code))
-    .fetch_optional(db)
-    .await
+    .fetch_optional(&mut *db)
+    .await?;
+    // A new account comes with a link, too.
+    while_maker(db, found, &["users.update", "users.create"]).await
 }
 
 pub async fn invitation_by_code(
-    db: impl PgExecutor<'_>,
+    db: &mut PgConnection,
     code: &str,
 ) -> Result<Option<Found>, sqlx::Error> {
     let sql = format!(
-        "SELECT i.login, i.email, CASE i.status WHEN 'pending' THEN 'open' WHEN 'accepted' THEN 'used' ELSE i.status END
-             AS state FROM ({INVITATIONS}) i JOIN auth.invitations c ON c.id = i.id WHERE c.code_hash = $1"
+        "SELECT i.login, i.email, c.invited_by AS maker,
+                ARRAY(SELECT p.permission_code FROM auth.invitation_roles r JOIN auth.role_permissions p USING (role_code)
+                       WHERE r.invitation_id = i.id) AS gives,
+                CASE i.status WHEN 'pending' THEN 'open' WHEN 'accepted' THEN 'used' ELSE i.status END AS state
+           FROM ({INVITATIONS}) i JOIN auth.invitations c ON c.id = i.id WHERE c.code_hash = $1"
     );
-    sqlx::query_as(AssertSqlSafe(sql))
+    let found = sqlx::query_as(AssertSqlSafe(sql))
         .bind(sha256(code))
-        .fetch_optional(db)
-        .await
+        .fetch_optional(&mut *db)
+        .await?;
+    while_maker(db, found, &["invitations.invite"]).await
 }
 
 /// What a person chose on the page of a link to sign in with from now on.
@@ -290,8 +322,8 @@ impl Way<'_> {
     }
 }
 
-/// Uses a set-up link up: new credentials or another Google account, no older session, and a first new one. `None`: it
-/// was not open any more.
+/// Uses a set-up link up: what was chosen is the only way in from now on, because the link may be there to shut somebody
+/// out. No older session stays, and a first new one opens. `None`: it was not open any more.
 pub async fn set_up(
     pool: &PgPool,
     code: &str,
@@ -299,6 +331,10 @@ pub async fn set_up(
     user_agent: Option<&str>,
 ) -> Result<Option<Session>, Refusal> {
     let mut tx = access::begin(pool).await?;
+    let found = setup_by_code(&mut tx, code).await?;
+    if found.is_none_or(|found| found.state != "open") {
+        return Ok(None);
+    }
     let user: Option<Uuid> = sqlx::query_scalar(
         "UPDATE auth.setup_links l SET used_at = now() FROM auth.users u
           WHERE l.code_hash = $1 AND l.used_at IS NULL AND l.revoked_at IS NULL AND l.expires_at > now()
@@ -308,15 +344,43 @@ pub async fn set_up(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(user) = user else { return Ok(None) };
-    match way {
-        Way::Credentials(hash) => {
-            super::replace_credentials(&mut tx, user, hash, Some(user)).await?;
-        }
-        Way::Google(identity) => {
-            linked::set(&mut tx, user, Some(&identity.sub)).await?;
-            session::revoke(&mut tx, user, Which::All, "credentials_changed").await?;
-            revoke_setup(&mut tx, user, false).await?;
-        }
+    let (hash, google_sub) = match way {
+        Way::Credentials(hash) => (Some(hash), None),
+        Way::Google(identity) => (None, Some(&identity.sub)),
+    };
+    let (had_credentials, had_google): (bool, bool) = sqlx::query_as(
+        "UPDATE auth.users SET credential_hash = $2, google_sub = $3, security_version = security_version + 1,
+                updated_at = now()
+          WHERE id = $1 RETURNING old.credential_hash IS NOT NULL, old.google_sub IS NOT NULL",
+    )
+    .bind(user)
+    .bind(hash)
+    .bind(google_sub)
+    .fetch_one(&mut *tx)
+    .await?;
+    session::revoke(&mut tx, user, Which::All, "credentials_changed").await?;
+    revoke_setup(&mut tx, user, false).await?;
+    if google_sub.is_some() {
+        linked::record(&mut tx, user, true).await?;
+    }
+    if hash.is_some() || had_credentials {
+        let detail = match hash {
+            Some(_) => json!({}),
+            None => json!({ "removed": true }),
+        };
+        let target = user.to_string();
+        let target = Some(("user", target.as_str()));
+        audit::record(
+            &mut tx,
+            Some(user),
+            "user.credentials_changed",
+            target,
+            detail,
+        )
+        .await?;
+    }
+    if google_sub.is_none() && had_google {
+        linked::record(&mut tx, user, false).await?;
     }
     let session = session::open(&mut tx, user, None, way.method(), user_agent).await?;
     tx.commit().await?;
@@ -333,6 +397,10 @@ pub async fn accept(
     user_agent: Option<&str>,
 ) -> Result<Option<Session>, Refusal> {
     let mut tx = access::begin(pool).await?;
+    let found = invitation_by_code(&mut tx, code).await?;
+    if found.is_none_or(|found| found.state != "open") {
+        return Ok(None);
+    }
     let invitation: Option<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, email, login, invited_by FROM auth.invitations WHERE code_hash = $1",
     )
@@ -415,10 +483,21 @@ pub async fn address_of(
     .await
 }
 
-/// A link that the person asked for, valid for one hour.
-pub async fn forgotten(pool: &PgPool, user: Uuid) -> Result<Link, sqlx::Error> {
+/// A link that the person asked for, valid for one hour. `None`: the account has another address by now, or is not
+/// active.
+pub async fn forgotten(
+    pool: &PgPool,
+    user: Uuid,
+    email: &str,
+) -> Result<Option<Link>, sqlx::Error> {
     let mut tx = access::begin(pool).await?;
+    if address_of(&mut *tx, email)
+        .await?
+        .is_none_or(|(id, ..)| id != user)
+    {
+        return Ok(None);
+    }
     let link = new_setup(&mut tx, user, None, 1).await?;
     tx.commit().await?;
-    Ok(link)
+    Ok(Some(link))
 }

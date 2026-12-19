@@ -109,7 +109,7 @@ impl Actor {
         self.needs(permission)
     }
 
-    /// Nobody gives what they do not hold.
+    /// Nobody gives what they do not hold, or takes it away.
     pub fn gives<'a>(
         &self,
         permissions: impl IntoIterator<Item = &'a String>,
@@ -160,6 +160,28 @@ impl Actor {
             .then_some(())
             .ok_or(Reason::SelfForbidden)
     }
+}
+
+/// A link does nothing that its maker could not do at the moment of its use: they are active, have one of `rights` and
+/// hold everything that the link `gives`. Within `begin` no change of a right comes in between. `maker`: `None` for a
+/// link that went to the address of the account itself, or that the command line made.
+pub async fn could_do(
+    db: &mut PgConnection,
+    maker: Option<Uuid>,
+    rights: &[&str],
+    gives: &[String],
+) -> Result<bool, sqlx::Error> {
+    let Some(maker) = maker else { return Ok(true) };
+    let held: Vec<String> = sqlx::query_scalar(
+        "SELECT p.permission_code
+           FROM auth.users u JOIN auth.user_roles r ON r.user_id = u.id JOIN auth.role_permissions p USING (role_code)
+          WHERE u.id = $1 AND u.status = 'active'",
+    )
+    .bind(maker)
+    .fetch_all(db)
+    .await?;
+    let holds = |permission: &str| held.iter().any(|held| held == permission);
+    Ok(rights.iter().any(|right| holds(right)) && gives.iter().all(|permission| holds(permission)))
 }
 
 /// Begins a transaction that changes accounts, roles or links. They run one after the other, so no rule ever judges by

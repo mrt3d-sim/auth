@@ -14,11 +14,14 @@ use auth::{
     App, accounts,
     proto::{
         CreateInvitationRequest, CreateInvitationResponse, CreateSetupLinkRequest,
-        RevokeInvitationRequest, SetupLink, invitation_service_client::InvitationServiceClient,
+        DeleteUserRequest, DisableUserRequest, EnableUserRequest, RevokeInvitationRequest,
+        SetupLink, UpdateUserRequest, invitation_service_client::InvitationServiceClient,
         user_service_client::UserServiceClient,
     },
 };
-use common::{Answer, Browser, Log, RIGHT, TestDb, app, required, router_with, run, texts};
+use common::{
+    Answer, Browser, Log, RIGHT, TestDb, app, required, router_with, run, texts, until_one_waits,
+};
 use serde_json::Value;
 use sqlx::PgPool;
 use tonic::Request;
@@ -42,12 +45,16 @@ async fn request<T>(app: &App, login: &str, message: T) -> Request<T> {
 }
 
 async fn invite(app: &App, email: &str, login: &str) -> CreateInvitationResponse {
+    invite_by(app, "olga", email, login).await
+}
+
+async fn invite_by(app: &App, by: &str, email: &str, login: &str) -> CreateInvitationResponse {
     let message = CreateInvitationRequest {
         email: email.into(),
         login: login.into(),
         role_codes: vec!["editor".into()],
     };
-    let request = request(app, "olga", message).await;
+    let request = request(app, by, message).await;
     let mut client = InvitationServiceClient::new(auth::grpc(app.clone()));
     client
         .create_invitation(request)
@@ -62,8 +69,12 @@ async fn id_of(pool: &PgPool, login: &str) -> String {
 }
 
 async fn setup_link(app: &App, login: &str) -> SetupLink {
+    setup_link_by(app, "olga", login).await
+}
+
+async fn setup_link_by(app: &App, by: &str, login: &str) -> SetupLink {
     let user_id = id_of(&app.pool, login).await;
-    let request = request(app, "olga", CreateSetupLinkRequest { user_id }).await;
+    let request = request(app, by, CreateSetupLinkRequest { user_id }).await;
     let mut client = UserServiceClient::new(auth::grpc(app.clone()));
     client
         .create_setup_link(request)
@@ -587,5 +598,225 @@ async fn without_a_mail_server_the_page_names_an_owner() {
             .await
             .is_empty()
     );
+    db.drop().await;
+}
+
+/// `lena` may update accounts and invite people, and holds everything that an editor holds.
+async fn with_lena(test: &str) -> Option<(TestDb, PgPool, App)> {
+    let (db, pool, app) = start(test).await?;
+    for sql in [
+        "INSERT INTO auth.roles (code, name) VALUES ('lead', 'Lead')",
+        "INSERT INTO auth.role_permissions (role_code, permission_code)
+             SELECT 'lead', permission_code FROM auth.role_permissions WHERE role_code = 'editor'
+             UNION VALUES ('lead', 'users.update'), ('lead', 'invitations.invite')",
+    ] {
+        run(&pool, sql).await.unwrap();
+    }
+    common::add(&pool, "lena", &["lead"]).await.unwrap();
+    Some((db, pool, app))
+}
+
+/// Each change, and how it goes away again.
+const PROMOTE_EDI: (&str, &str) = (
+    "INSERT INTO auth.user_roles (user_id, role_code) SELECT id, 'owner' FROM auth.users WHERE login = 'edi'",
+    "DELETE FROM auth.user_roles WHERE role_code = 'owner'
+        AND user_id = (SELECT id FROM auth.users WHERE login = 'edi')",
+);
+const MORE_FOR_EDITORS: (&str, &str) = (
+    "INSERT INTO auth.role_permissions (role_code, permission_code) VALUES ('editor', 'releases.publish')",
+    "DELETE FROM auth.role_permissions WHERE role_code = 'editor' AND permission_code = 'releases.publish'",
+);
+const LENA_DISABLED: (&str, &str) = (
+    "UPDATE auth.users SET status = 'disabled' WHERE login = 'lena'",
+    "UPDATE auth.users SET status = 'active' WHERE login = 'lena'",
+);
+const LENA_HOLDS_LESS: (&str, &str) = (
+    "DELETE FROM auth.role_permissions WHERE role_code = 'lead' AND permission_code = 'content.update'",
+    "INSERT INTO auth.role_permissions (role_code, permission_code) VALUES ('lead', 'content.update')",
+);
+const NO_UPDATES: (&str, &str) = (
+    "DELETE FROM auth.role_permissions WHERE role_code = 'lead' AND permission_code = 'users.update'",
+    "INSERT INTO auth.role_permissions (role_code, permission_code) VALUES ('lead', 'users.update')",
+);
+const NO_INVITATIONS: (&str, &str) = (
+    "DELETE FROM auth.role_permissions WHERE role_code = 'lead' AND permission_code = 'invitations.invite'",
+    "INSERT INTO auth.role_permissions (role_code, permission_code) VALUES ('lead', 'invitations.invite')",
+);
+
+/// The link is gone while each change holds, for who opens it and for who sends the form, and works without any.
+async fn gone_while(pool: &PgPool, app: &App, link: &str, changes: &[(&'static str, &str)]) {
+    let mut browser = Browser::new(&auth::router(app.clone()));
+    for (change, back) in changes {
+        assert_eq!(run(pool, change).await.unwrap(), 1, "{change}");
+        let page = browser.get(link).await;
+        assert_eq!(page.status, 410, "{change}");
+        assert!(page.text.contains("Tautan tidak berlaku lagi"));
+        assert_eq!(choose(&mut browser, link, NEW).await.status, 410);
+        assert_eq!(run(pool, back).await.unwrap(), 1, "{back}");
+    }
+    let used = "SELECT 'x' FROM auth.sessions WHERE method = 'link'";
+    assert!(texts(pool, used).await.is_empty());
+
+    // The same at the last moment: the change is under way when the form arrives, and counts.
+    let mut change = pool.begin().await.unwrap();
+    for sql in [
+        "SELECT pg_advisory_xact_lock(hashtext('auth.accounts'))",
+        changes[0].0,
+    ] {
+        sqlx::query(sql).execute(&mut *change).await.unwrap();
+    }
+    let path = link.to_owned();
+    let late = tokio::spawn(async move { choose(&mut browser, &path, NEW).await.status });
+    until_one_waits(pool).await;
+    change.commit().await.unwrap();
+    assert_eq!(late.await.unwrap(), 410);
+    assert!(texts(pool, used).await.is_empty());
+
+    run(pool, changes[0].1).await.unwrap();
+    let mut browser = Browser::new(&auth::router(app.clone()));
+    assert_eq!(choose(&mut browser, link, NEW).await.status, 303);
+}
+
+#[tokio::test]
+async fn a_set_up_link_does_nothing_that_its_maker_could_not_do_now() {
+    let Some((db, pool, app)) = with_lena("maker_setup").await else {
+        return;
+    };
+    let link = setup_link_by(&app, "lena", "edi").await;
+    // Nobody in particular made this one: it went to the address of the account, whatever that may do by now.
+    run(
+        &pool,
+        "INSERT INTO auth.setup_links (code_hash, user_id, expires_at)
+         SELECT sha256('asked'), id, now() + interval '1 hour' FROM auth.users WHERE login = 'edi'",
+    )
+    .await
+    .unwrap();
+    run(&pool, PROMOTE_EDI.0).await.unwrap();
+    let mut browser = Browser::new(&auth::router(app.clone()));
+    assert_eq!(browser.get("/setup/asked").await.status, 200);
+    run(&pool, PROMOTE_EDI.1).await.unwrap();
+
+    let changes = [
+        PROMOTE_EDI,
+        MORE_FOR_EDITORS,
+        LENA_DISABLED,
+        LENA_HOLDS_LESS,
+        NO_UPDATES,
+    ];
+    gone_while(&pool, &app, path(&link.url), &changes).await;
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn an_invitation_gives_nothing_that_its_maker_could_not_give_now() {
+    let Some((db, pool, app)) = with_lena("maker_invitation").await else {
+        return;
+    };
+    let invited = invite_by(&app, "lena", "nia@example.org", "nia").await;
+    let changes = [
+        MORE_FOR_EDITORS,
+        LENA_DISABLED,
+        LENA_HOLDS_LESS,
+        NO_INVITATIONS,
+    ];
+    gone_while(&pool, &app, path(&invited.accept_url), &changes).await;
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn another_address_and_a_disabled_account_end_open_set_up_links() {
+    let Some((db, pool, app)) = start("address").await else {
+        return;
+    };
+    let id = id_of(&pool, "edi").await;
+    let mut users = UserServiceClient::new(auth::grpc(app.clone()));
+    let update = |name: &str, email: &str| UpdateUserRequest {
+        user_id: id.clone(),
+        display_name: name.into(),
+        email: email.into(),
+    };
+    let first = request(&app, "olga", update("Edi", "edi@example.org")).await;
+    users.update_user(first).await.unwrap();
+    let open = "SELECT (created_by IS NULL)::text FROM auth.setup_links
+        WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY 1";
+    let asked = "INSERT INTO auth.setup_links (code_hash, user_id, expires_at)
+        SELECT sha256(uuidv4()::text::bytea), id, now() + interval '1 hour' FROM auth.users WHERE login = 'edi'";
+    for step in ["name", "address", "no address", "disable", "delete"] {
+        setup_link(&app, "edi").await;
+        run(&pool, asked).await.unwrap();
+        assert_eq!(texts(&pool, open).await, ["false", "true"], "{step}");
+        let user_id = id.clone();
+        match step {
+            "name" | "address" | "no address" => {
+                let message = match step {
+                    "name" => update("Edi E.", "edi@example.org"),
+                    "address" => update("Edi E.", "new@example.org"),
+                    _ => update("Edi E.", ""),
+                };
+                let request = request(&app, "olga", message).await;
+                users.update_user(request).await.unwrap();
+            }
+            "disable" => {
+                let message = DisableUserRequest { user_id };
+                let request = request(&app, "olga", message).await;
+                users.disable_user(request).await.unwrap();
+            }
+            _ => {
+                let message = DeleteUserRequest { user_id };
+                let request = request(&app, "olga", message).await;
+                users.delete_user(request).await.unwrap();
+            }
+        }
+        let left = texts(&pool, open).await;
+        match step {
+            "name" => assert_eq!(left, ["false", "true"]),
+            _ => assert!(left.is_empty(), "{step}: {left:?}"),
+        }
+        if step == "disable" {
+            let message = EnableUserRequest {
+                user_id: id.clone(),
+            };
+            let request = request(&app, "olga", message).await;
+            users.enable_user(request).await.unwrap();
+            assert!(texts(&pool, open).await.is_empty());
+        }
+    }
+    db.drop().await;
+}
+
+/// A link on its way to the old address while an administrator enters the new one.
+#[tokio::test]
+async fn a_forgotten_account_gets_no_link_to_an_address_it_no_longer_has() {
+    let Some((db, pool, _)) = start("old_address").await else {
+        return;
+    };
+    run(
+        &pool,
+        "UPDATE auth.users SET email = 'old@example.org' WHERE login = 'edi'",
+    )
+    .await
+    .unwrap();
+    let app = app(&pool, &[("AUTH_SMTP_URL", "smtp://127.0.0.1:9")]);
+    let mut browser = Browser::new(&auth::router(app));
+    let mut change = pool.begin().await.unwrap();
+    for sql in [
+        "SELECT pg_advisory_xact_lock(hashtext('auth.accounts'))",
+        "UPDATE auth.users SET email = 'new@example.org' WHERE login = 'edi'",
+    ] {
+        sqlx::query(sql).execute(&mut *change).await.unwrap();
+    }
+    let answer = browser.post("/forgot", &[("login", "edi")]).await;
+    assert_eq!(answer.location(), "/forgot?done=sent");
+    until_one_waits(&pool).await;
+    change.commit().await.unwrap();
+    // Whoever takes the lock after the link has waited for it.
+    let mut after = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('auth.accounts'))")
+        .execute(&mut *after)
+        .await
+        .unwrap();
+    let links = "SELECT id::text FROM auth.setup_links";
+    assert!(texts(&pool, links).await.is_empty());
+    after.commit().await.unwrap();
     db.drop().await;
 }

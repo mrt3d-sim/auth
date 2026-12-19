@@ -23,6 +23,6 @@
     <button class="btn" name="intent" value="{{ kind }}" formaction="/google/start" formnovalidate>{{ i18n::tr("google.sign_in") }}</button>
     {% endif %}
   </form>
-  {% if email.is_none() %}<p class="muted foot">{{ i18n::tr("setup.note") }}</p>{% endif %}
+  {% if email.is_none() %}<p class="muted foot">{{ i18n::tr("setup.note") }}{% if other_way %} {{ i18n::tr("setup.other_way") }}{% endif %}</p>{% endif %}
 </div>
 {% endblock %}
