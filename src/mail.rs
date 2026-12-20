@@ -18,7 +18,7 @@ use crate::{
     i18n::{Lang, t},
 };
 
-/// For an answer that says whether the message went out. `cms` waits 10 s for such a call, and the database may take 2 s
+/// For an answer that says whether the message went out. `cms` waits 12 s for such a call, and the database may take 2 s
 /// of them.
 pub const IN_A_CALL: Duration = Duration::from_secs(8);
 pub const IN_THE_BACKGROUND: Duration = Duration::from_secs(10);
