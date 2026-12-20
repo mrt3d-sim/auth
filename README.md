@@ -14,6 +14,10 @@ everybody; controlling the live simulation and editing content need an account. 
 would take a ready identity provider. This one exists to show how the pieces work. Product decisions, design and
 review are by the owner; most of the code was written with AI coding agents (Claude Code).
 
+![The sign-in page in the light theme: the form, a link for forgotten credentials, and the note that accounts are made by an owner or by invitation](docs/media/sign-in.png)
+
+<img src="docs/media/account.png" width="260" alt="The account page on a phone in the dark theme: username, display name and the form for an e-mail address">
+
 How it fits:
 
 - An app sends the browser to `/sign-in?return_to=<its own address>` and gets it back signed in. Only `auth` ever sees
