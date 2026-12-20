@@ -6,6 +6,8 @@ pub mod links;
 pub mod roles;
 pub mod users;
 
+use std::collections::BTreeSet;
+
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -20,6 +22,8 @@ use crate::{
     session::{self, Session, Which},
 };
 
+/// For an account and for an invitation: the access token names them and has to fit in a cookie.
+const MAX_ROLES: usize = 32;
 const MIN_PASSWORD: usize = 15;
 const MAX_PASSWORD: usize = 256;
 
@@ -56,6 +60,11 @@ impl Person {
         self.permissions.iter().any(|code| code != "sim.control")
     }
 
+    /// Only of an account from before the limit are some left out.
+    pub fn shown_roles(&self) -> &[String] {
+        &self.roles[..self.roles.len().min(MAX_ROLES)]
+    }
+
     /// Of the first and the last word of the display name.
     pub fn initials(&self) -> String {
         let mut words = self.display_name.split_whitespace();
@@ -63,6 +72,10 @@ impl Person {
         let letters = ends.into_iter().flatten().filter_map(|w| w.chars().next());
         letters.flat_map(char::to_uppercase).collect()
     }
+}
+
+pub fn too_many(roles: &[String]) -> bool {
+    BTreeSet::from_iter(roles).len() > MAX_ROLES
 }
 
 /// Which rows of a list to read.
@@ -145,6 +158,9 @@ pub async fn create(
         return Err("an account needs at least one role".into());
     }
     let roles: Vec<String> = new.roles.iter().map(|role| role.to_string()).collect();
+    if too_many(&roles) {
+        return Err(format!("an account has at most {MAX_ROLES} roles"));
+    }
     let known: Vec<String> = sqlx::query_scalar("SELECT code FROM auth.roles ORDER BY code")
         .fetch_all(pool)
         .await

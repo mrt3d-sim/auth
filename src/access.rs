@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     App,
-    accounts::Person,
+    accounts::{self, Person},
     audit,
     events::{Event, Events},
     session,
@@ -42,6 +42,7 @@ pub enum Reason {
     UnknownRole,
     UnknownPermission,
     NoRole,
+    TooManyRoles,
     /// Only on the pages of this service, so not in the contract; a key under `problem.` of the catalogs.
     Google(&'static str),
 }
@@ -122,7 +123,7 @@ impl Actor {
             .ok_or(Reason::PermissionNotHeld)
     }
 
-    /// The same for roles, with at least one role and none that does not exist.
+    /// The same for roles, with at least one role, not too many and none that does not exist.
     pub async fn gives_roles(
         &self,
         db: &mut PgConnection,
@@ -130,6 +131,9 @@ impl Actor {
     ) -> Result<(), Refusal> {
         if roles.is_empty() {
             return Err(Reason::NoRole.into());
+        }
+        if accounts::too_many(roles) {
+            return Err(Reason::TooManyRoles.into());
         }
         let known: Vec<(String, Vec<String>)> = sqlx::query_as(
             "SELECT r.code, array_remove(array_agg(p.permission_code), NULL)

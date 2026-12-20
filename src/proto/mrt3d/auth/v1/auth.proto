@@ -34,10 +34,12 @@
 //     ALREADY_EXISTS       login_taken, email_taken, code_taken
 //     FAILED_PRECONDITION  last_owner, self_forbidden, role_locked, role_in_use, not_active
 //     INVALID_ARGUMENT     invalid_login, invalid_email, invalid_display_name, invalid_code, reserved_code,
-//                          invalid_name, invalid_page, invalid_query, unknown_role, unknown_permission, no_role
+//                          invalid_name, invalid_page, invalid_query, unknown_role, unknown_permission, no_role,
+//                          too_many_roles
 //   UNAVAILABLE (the database does not answer) and OUT_OF_RANGE (a message over 64 KiB) have no reason.
 //   `not_active` also answers a change to an account that is deleted or an invitation that is no longer
-//   open; `unknown_role` also answers a filter. Disabling, deleting or revoking twice is not an error.
+//   open; `unknown_role` also answers a filter. An account or an invitation has at most 32 roles
+//   (`too_many_roles`): the access token names them and has to fit in one cookie of 4096 bytes. Disabling, deleting or revoking twice is not an error.
 //   The message text is English and for logs; a user interface shows its own text for the reason.
 
 syntax = "proto3";
@@ -137,7 +139,8 @@ service UserService {
   // Needs `users.view`. The sessions of an account that have not ended. A person may read their own.
   rpc ListUserSessions(ListUserSessionsRequest) returns (ListUserSessionsResponse);
 
-  // Needs `users.update`. Ends one session or all of them. A person may end their own.
+  // Needs `users.update`. Ends one session or all of them. A person may end their own. Raises the security
+  // version, so that an access token of an ended session stops counting at once.
   rpc RevokeUserSessions(RevokeUserSessionsRequest) returns (RevokeUserSessionsResponse);
 }
 

@@ -872,6 +872,80 @@ async fn nobody_locks_everybody_out() {
     db.drop().await;
 }
 
+/// The access token names the roles and has to fit in a cookie.
+#[tokio::test]
+async fn nobody_gets_more_than_32_roles() {
+    let Some((db, pool, app)) = start("many_roles").await else {
+        return;
+    };
+    account(&pool, "olga", "owner").await;
+    let target = account(&pool, "target", "viewer").await;
+    run(
+        &pool,
+        "INSERT INTO auth.roles (code, name) SELECT 'r' || i, 'R' FROM generate_series(10, 42) i",
+    )
+    .await
+    .unwrap();
+    let codes: Vec<_> = (10..=42).map(|i| format!("r{i}")).collect();
+    let many: Vec<_> = codes.iter().map(String::as_str).collect();
+    let mut olga = Caller::of(&app, "olga").await;
+    for answer in [
+        olga.users
+            .create_user(new_user("new", &many))
+            .await
+            .map(drop),
+        olga.users
+            .set_user_roles(set_roles(&target, &many))
+            .await
+            .map(drop),
+        olga.invitations
+            .create_invitation(invite("a@example.org", "a", &many))
+            .await
+            .map(drop),
+    ] {
+        is(answer, INVALID, "too_many_roles");
+    }
+    let command_line = common::add(&pool, "script", &many).await.unwrap_err();
+    assert!(command_line.contains("at most 32 roles"), "{command_line}");
+
+    // One named twice counts once.
+    let mut most = many[..32].to_vec();
+    most.push(many[0]);
+    olga.users
+        .create_user(new_user("new", &most))
+        .await
+        .unwrap();
+    olga.users
+        .set_user_roles(set_roles(&target, &most))
+        .await
+        .unwrap();
+    let made = olga
+        .invitations
+        .create_invitation(invite("a@example.org", "a", &most))
+        .await
+        .unwrap()
+        .into_inner();
+    let page = made.accept_url.strip_prefix(common::ORIGIN).unwrap();
+    let mut browser = Browser::new(&auth::router(app));
+    assert_eq!(browser.get(page).await.status, 200);
+    // An invitation from before the limit: nobody could make it now, so it does not work any more.
+    run(
+        &pool,
+        "INSERT INTO auth.invitation_roles SELECT id, 'r42' FROM auth.invitations",
+    )
+    .await
+    .unwrap();
+    assert_eq!(browser.get(page).await.status, 410);
+    let fields = [("display_name", "A"), ("password", RIGHT), ("again", RIGHT)];
+    assert_eq!(browser.post(page, &fields).await.status, 410);
+    assert!(
+        texts(&pool, "SELECT login FROM auth.users WHERE login = 'a'")
+            .await
+            .is_empty()
+    );
+    db.drop().await;
+}
+
 /// Two owners who take away each other, or themselves, at the same moment.
 #[tokio::test]
 async fn one_of_two_owners_stays() {

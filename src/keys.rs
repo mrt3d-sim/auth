@@ -45,8 +45,6 @@ pub struct Claims {
     /// Sorted.
     pub perms: Vec<String>,
     /// The display name and the role codes, only for a page that shows who is signed in. A token may lack them.
-    // shortcut: a browser drops a cookie over 4096 bytes, which takes about 45 roles with the longest codes; leave
-    // `roles` out of such a token when somebody needs that many.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,7 +220,7 @@ impl Keys {
             login: person.login.clone(),
             perms: person.permissions.clone(),
             name: Some(person.display_name.clone()),
-            roles: Some(person.roles.clone()),
+            roles: Some(person.shown_roles().to_vec()),
             iat: now.unix_timestamp(),
             exp: (now + LIFETIME).min(session_ends).unix_timestamp(),
         };

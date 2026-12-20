@@ -6,7 +6,7 @@ use sqlx::{AssertSqlSafe, PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Row, Slice, created, insert, linked, normal_email, normal_login};
+use super::{MAX_ROLES, Row, Slice, created, insert, linked, normal_email, normal_login};
 use crate::{
     App,
     access::{self, Actor, Change, Reason, Refusal},
@@ -281,7 +281,7 @@ pub struct Found {
     gives: Vec<String>,
 }
 
-/// A link whose maker could not do the same now counts as revoked, and no page says more than that.
+/// A link whose maker could not make the same one now counts as revoked, and no page says more than that.
 async fn while_maker(
     db: &mut PgConnection,
     found: Option<Found>,
@@ -326,7 +326,9 @@ pub async fn invitation_by_code(
         "SELECT i.login, i.email, c.invited_by AS maker,
                 ARRAY(SELECT p.permission_code FROM auth.invitation_roles r JOIN auth.role_permissions p USING (role_code)
                        WHERE r.invitation_id = i.id) AS gives,
-                CASE i.status WHEN 'pending' THEN 'open' WHEN 'accepted' THEN 'used' ELSE i.status END AS state
+                CASE i.status WHEN 'accepted' THEN 'used' WHEN 'pending' THEN
+                    CASE WHEN cardinality(i.roles) > {MAX_ROLES} THEN 'revoked' ELSE 'open' END
+                    ELSE i.status END AS state
            FROM ({INVITATIONS}) i JOIN auth.invitations c ON c.id = i.id WHERE c.code_hash = $1"
     );
     let found = sqlx::query_as(AssertSqlSafe(sql))

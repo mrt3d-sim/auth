@@ -262,6 +262,57 @@ async fn a_wrong_access_token_does_not_hide_the_right_one() {
     db.drop().await;
 }
 
+/// A browser drops a cookie over 4096 bytes, name and value together, and the person could not sign in.
+#[tokio::test]
+async fn the_longest_token_fits_in_a_cookie() {
+    let Some((db, pool)) = TestDb::with_accounts("longest").await else {
+        return;
+    };
+    let host = format!(
+        "{}.{}.{}.example.org",
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(63)
+    );
+    let host = format!("{}.{host}", "d".repeat(252 - host.len()));
+    assert_eq!(host.len(), 253);
+    let origin = format!("https://{host}:65535");
+    let settings = [
+        ("AUTH_PUBLIC_ORIGIN", &*origin),
+        ("AUTH_COOKIE_DOMAIN", &host),
+    ];
+    let app = common::router_with(&pool, &settings);
+    let login = "x".repeat(64);
+    common::add(&pool, &login, &["owner"]).await.unwrap();
+    let name = format!(
+        "UPDATE auth.users SET display_name = repeat('\u{1F687}', 80) WHERE login = '{login}'"
+    );
+    run(&pool, &name).await.unwrap();
+    // With `owner`, which holds every permission, 32 roles; and then 40, as an account from before the limit.
+    for (from, to) in [(2, 32), (33, 40)] {
+        let roles = format!(
+            "INSERT INTO auth.roles (code, name)
+             SELECT 'r' || lpad(i::text, 31, '0'), 'R' FROM generate_series({from}, {to}) i"
+        );
+        run(&pool, &roles).await.unwrap();
+        let given = format!(
+            "INSERT INTO auth.user_roles (user_id, role_code) SELECT u.id, r.code FROM auth.users u, auth.roles r
+              WHERE u.login = '{login}' AND r.code LIKE 'r0%' ON CONFLICT DO NOTHING"
+        );
+        run(&pool, &given).await.unwrap();
+
+        let mut browser = Browser::new(&app);
+        browser.origin = Some(origin.clone());
+        browser.sign_in(&login, RIGHT).await.location();
+        let size = ACCESS.len() + browser.cookie(ACCESS).len();
+        assert!((3000..=4096).contains(&size), "{size}");
+        let user = browser.get("/v1/session").await.json()["user"].clone();
+        assert_eq!(user["roles"].as_array().unwrap().len(), 32);
+        assert_eq!(user["permissions"].as_array().unwrap().len(), 22);
+    }
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn resume_refreshes_on_the_way_and_never_goes_in_circles() {
     let Some((db, pool)) = TestDb::with_accounts("resume").await else {

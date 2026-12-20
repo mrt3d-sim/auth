@@ -134,7 +134,7 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
                     "id": person.id,
                     "login": person.login,
                     "display_name": person.display_name,
-                    "roles": person.roles,
+                    "roles": person.shown_roles(),
                     "permissions": person.permissions,
                     "admin_url": admin_url,
                     "expires_at": expires_at.format(&Rfc3339).expect("a time of this century"),

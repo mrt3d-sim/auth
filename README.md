@@ -97,7 +97,7 @@ The commands below need no key, except `auth token mint`.
 | `auth key generate` | Prints a new signing key |
 
 The first two ask twice without showing anything on a terminal, and read one line from stdin otherwise: 15 to 256
-characters. Roles at the start: `owner` (everything, locked), `editor`, `operator` (the live controls), `viewer`.
+characters. An account has at most 32 roles, so that its token fits in a cookie. Roles at the start: `owner` (everything, locked), `editor`, `operator` (the live controls), `viewer`.
 
 **Change the signing key:** put the old value into `AUTH_SIGNING_KEY_PREVIOUS`, a new one into `AUTH_SIGNING_KEY`, start again, and
 remove the old one after 15 minutes. After a leak, leave the previous one empty: every token ends at once, and browsers
