@@ -316,5 +316,6 @@ use without JavaScript and by keyboard, and axe on every page.
 
 Code: MIT ([LICENSE](LICENSE)). Docs: CC BY 4.0 ([LICENSE-docs](LICENSE-docs)). Third-party crates keep their own licences (checked
 by `cargo deny`, see `deny.toml`). `public/` also holds the font Archivo (SIL Open Font License 1.1, `public/archivo-OFL.txt`), and
-icons in `src/icons.rs` are from Lucide (ISC). The mark is made for this project (`public/logo-*.provenance.json`). Public repo; no
-deploy, no hosting.
+icons in `src/icons.rs` are from Lucide (ISC). The mark is made for this project (`public/logo-*.provenance.json`).
+
+Public repo. The service can be hosted ([SETUP.md](SETUP.md), section 6).

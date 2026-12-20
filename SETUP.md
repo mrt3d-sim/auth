@@ -119,7 +119,8 @@ With only one of the two set, the service does not start and says so.
 
 ## 6. Hosting
 
-This project is not hosted. Whoever runs the service for others needs this:
+The service can be hosted: CI publishes its image for each green commit on `main` (README, Run it). Whoever runs it for others
+needs this:
 
 1. **TLS at a reverse proxy.** `AUTH_PUBLIC_ORIGIN` and every origin in `AUTH_ALLOWED_ORIGINS` must use `https`; the service
    refuses `http` there, except on localhost. Let only the proxy reach port 8083. Keep port 9083 (gRPC) closed to the outside:
@@ -155,6 +156,20 @@ This project is not hosted. Whoever runs the service for others needs this:
    ```
 
    With it: `AUTH_CLIENT_ADDRESS_HEADER=X-Real-IP`.
+
+   When another proxy in front of this nginx ends TLS, nginx sees only that proxy, and all clients would share one limit. For
+   Caddy, checked with 2.11, let Caddy write the address (`auth-limit` is the host of nginx):
+
+   ```caddyfile
+   auth.sim.example.org {
+     reverse_proxy auth-limit:8080 {
+       header_up X-Real-IP {remote_host}
+     }
+   }
+   ```
+
+   Then nginx needs `listen 8080` without TLS, and `$http_x_real_ip` instead of both `$binary_remote_addr` and `$remote_addr`.
+   Let only Caddy reach nginx, and only nginx and the other services reach `auth`. The setting of `auth` stays the same.
 4. **A domain for nothing else.** Every host below `AUTH_COOKIE_DOMAIN` gets the access cookie and can set one. So give the
    apps their own sub-domain: for example `auth.sim.example.org` and `cms.sim.example.org`, with
    `AUTH_COOKIE_DOMAIN=sim.example.org`. Never use `example.org` while a blog or a mailing tool lives there.
