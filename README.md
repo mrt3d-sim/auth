@@ -59,6 +59,9 @@ The first `curl` can fail for a few seconds while PostgreSQL starts. Clean up:
 docker rm -f -v auth-demo auth-demo-db && docker network rm auth-demo
 ```
 
+Without building: CI publishes every green commit on `main` as `ghcr.io/mrt3d-sim/auth:main` and `ghcr.io/mrt3d-sim/auth:<full commit SHA>`
+(linux/amd64).
+
 The full stack (simulator, api, cms, web and the others) starts with `make up` in the private companion repo
 `platform` (members only).
 
