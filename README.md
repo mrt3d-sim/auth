@@ -11,7 +11,8 @@ everybody; controlling the live simulation and editing content need an account. 
 (Axum, Askama, SQLx, PostgreSQL).
 
 **This is a portfolio service.** For one to five accounts, a sign-in inside the content service would do, and a product
-would take a ready identity provider. This one exists to show how the pieces work.
+would take a ready identity provider. This one exists to show how the pieces work. Product decisions, design and
+review are by the owner; most of the code was written with AI coding agents (Claude Code).
 
 How it fits:
 
@@ -99,7 +100,7 @@ The commands below need no key, except `auth token mint`.
 | `auth` | Serves |
 | `auth user create --login <name> --role <role> [--role …] [--email …] [--name …]` | Makes an account |
 | `auth user set-credentials --login <name>` | Replaces lost credentials and ends all sessions of the account. With `AUTH_AMQP_URL` it tells the other services by itself, also when the service is down; the answer says whether they know |
-| `auth token mint --login <name>` | Prints an access token for 10 minutes, for scripts: `Authorization: Bearer` |
+| `auth token mint --login <name>` | Prints an access token for 10 minutes, for scripts that call `api` or gRPC: `Authorization: Bearer`. The HTTP endpoints of `auth` and `cms` read it only from the cookie |
 | `auth key generate` | Prints a new signing key |
 
 The first two ask twice without showing anything on a terminal, and read one line from stdin otherwise: 15 to 256
@@ -122,7 +123,7 @@ refresh by themselves. A key that the service made goes away with its container.
   Disabling or deleting a person also revokes the links and invitations they made.
 - **A set-up link leaves one way in**, the one that was chosen: credentials remove the Google account, and the other way round.
 - **`/forgot`** gives the same answer for every name, in the same time: 3 messages per name and then one in 10 minutes, over all 20 and then
-  one per minute (requests for a new address count here too, per account). Without a mail server the page names an owner instead. A link goes only to an address that the person set, that
+  one per minute (requests for a new address count here too, per account). Without a mail server the page tells the person to ask an owner. A link goes only to an address that the person set, that
   Google verified when they accepted the invitation, that came from the command line, or that was set by somebody who could make a
   set-up link for the account now. Who invites sets the address, too, because they see the link; the person confirms it on `/account`.
   The service does not know who set an address before this rule existed (migration 0007), and sends there.
@@ -212,8 +213,8 @@ The contract lives in the private companion repo `platform` (members only) and i
 ## Tests
 
 `cargo test` runs everything; tests that need PostgreSQL, Mailpit, RabbitMQ or the contract are skipped when those are missing.
-[SETUP.md](SETUP.md) has the commands, also without a Rust installation. `e2e/` runs the real image in Chromium at three sizes and
-in WebKit, with a small app on another port and a provider that plays Google: there and back, invitations and links by mail, with and
+[SETUP.md](SETUP.md) has the commands, also without a Rust installation. `e2e/` runs the real image in Chromium at three sizes, and
+in WebKit for the sign-in flow and Google, with a small app on another port and a provider that plays Google: there and back, invitations and links by mail, with and
 without JavaScript, by keyboard, and axe on every page.
 
 ## Licence
