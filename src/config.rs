@@ -63,6 +63,10 @@ impl Config {
         if !is_origin(&public_origin) {
             return Err("AUTH_PUBLIC_ORIGIN must be an origin like http://localhost:8083");
         }
+        let safe = |origin: &str| Url::parse(origin).is_ok_and(|url| google::is_safe(&url));
+        if !safe(&public_origin) {
+            return Err("AUTH_PUBLIC_ORIGIN needs https, except on localhost");
+        }
         let allowed_origins: Vec<_> = or(
             "AUTH_ALLOWED_ORIGINS",
             "http://localhost:8082,http://localhost:5173,http://localhost:5174",
@@ -74,6 +78,9 @@ impl Config {
             return Err(
                 "AUTH_ALLOWED_ORIGINS must be origins like http://localhost:5173, separated by commas",
             );
+        }
+        if !allowed_origins.iter().all(|origin| safe(origin)) {
+            return Err("AUTH_ALLOWED_ORIGINS need https, except on localhost");
         }
         let url = |name, default| return_to::checked(&or(name, default), &allowed_origins);
         let admin_url = url("AUTH_ADMIN_URL", "http://localhost:8082/admin")
@@ -109,7 +116,7 @@ impl Config {
             })
             .transpose()?;
         let issuer = or("AUTH_GOOGLE_ISSUER", "https://accounts.google.com");
-        if !is_origin(&issuer) || !Url::parse(&issuer).is_ok_and(|url| google::is_safe(&url)) {
+        if !is_origin(&issuer) || !safe(&issuer) {
             return Err(
                 "AUTH_GOOGLE_ISSUER must be an origin with https, or with http on localhost",
             );
@@ -348,7 +355,14 @@ mod tests {
             ("AUTH_GRPC_ADDR", &["9083", "localhost:9083"]),
             (
                 "AUTH_PUBLIC_ORIGIN",
-                &["*", "http://localhost:8083/", "localhost:8083"],
+                &[
+                    "*",
+                    "http://localhost:8083/",
+                    "localhost:8083",
+                    "http://auth.example.org",
+                    "http://192.0.2.1:8083",
+                    "http://localhost.example.org",
+                ],
             ),
             (
                 "AUTH_ALLOWED_ORIGINS",
@@ -367,6 +381,8 @@ mod tests {
                     "http://u@example.org",
                     "http://example.org?a",
                     "ftp://example.org",
+                    "http://app.example.org",
+                    "https://app.example.org,http://cms.example.org",
                 ],
             ),
             (
