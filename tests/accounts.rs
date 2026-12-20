@@ -125,9 +125,9 @@ async fn a_role_that_may_make_no_schema_runs_everything() {
         .unwrap();
     auth::migrate(&admin).await.unwrap();
 
-    add(&pool, "dida", &["owner"]).await.unwrap();
+    add(&pool, "sample", &["owner"]).await.unwrap();
     let mut browser = Browser::new(&router(&pool));
-    browser.sign_in("dida", RIGHT).await.location();
+    browser.sign_in("sample", RIGHT).await.location();
     assert_eq!(browser.refresh().await, 204);
     assert_eq!(browser.get("/account").await.status, 200);
     let owners = "SELECT DISTINCT tableowner::text FROM pg_tables WHERE schemaname = 'auth'";
@@ -249,7 +249,7 @@ async fn the_command_line_makes_accounts() {
     };
     let full = [
         "--login",
-        "Dida",
+        "Sample",
         "--role",
         "owner",
         "--role",
@@ -257,24 +257,27 @@ async fn the_command_line_makes_accounts() {
         "--email",
         "D@Example.org",
         "--name",
-        "Dida P",
+        "Sample P",
     ];
     let (ok, out, log) = create(&full, &format!("{RIGHT}\r\n"));
     assert!(ok, "{log}");
-    assert_eq!(out, "Account dida is ready, with the role owner, editor.\n");
+    assert_eq!(
+        out,
+        "Account sample is ready, with the role owner, editor.\n"
+    );
     let row = "SELECT concat_ws('|', login, display_name, email, status, security_version,
         (SELECT string_agg(role_code, ',' ORDER BY role_code) FROM auth.user_roles)) FROM auth.users";
     assert_eq!(
         texts(&pool, row).await,
-        ["dida|Dida P|d@example.org|active|1|editor,owner"]
+        ["sample|Sample P|d@example.org|active|1|editor,owner"]
     );
     let mut browser = Browser::new(&router(&pool));
-    browser.sign_in("dida", RIGHT).await.location();
+    browser.sign_in("sample", RIGHT).await.location();
 
     let role = ["--role", "owner"];
     let long = "x".repeat(257);
     for (options, input, message) in [
-        (vec!["--login", "dida"], RIGHT, "another account has"),
+        (vec!["--login", "sample"], RIGHT, "another account has"),
         (
             vec!["--login", "a", "--email", "d@example.org"],
             RIGHT,
@@ -324,7 +327,10 @@ async fn the_command_line_makes_accounts() {
     }
     let (ok, _, log) = create(&["--login", "a"], RIGHT);
     assert!(!ok && log.contains("at least one role"), "{log}");
-    assert_eq!(texts(&pool, "SELECT login FROM auth.users").await, ["dida"]);
+    assert_eq!(
+        texts(&pool, "SELECT login FROM auth.users").await,
+        ["sample"]
+    );
     db.drop().await;
 }
 

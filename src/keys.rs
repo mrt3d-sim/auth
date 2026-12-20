@@ -237,8 +237,8 @@ mod tests {
     fn person() -> Person {
         Person {
             id: Uuid::new_v4(),
-            login: "dida".into(),
-            display_name: "Dida".into(),
+            login: "sample".into(),
+            display_name: "Sample".into(),
             security_version: 3,
             roles: vec!["operator".into()],
             permissions: vec!["sim.control".into()],
@@ -300,7 +300,7 @@ mod tests {
             (person.id, session, 3)
         );
         assert_eq!(claims.exp - claims.iat, 600);
-        assert_eq!(claims.name.as_deref(), Some("Dida"));
+        assert_eq!(claims.name.as_deref(), Some("Sample"));
         assert_eq!(claims.roles.unwrap(), ["operator"]);
 
         // Never longer than the session.

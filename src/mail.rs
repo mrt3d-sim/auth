@@ -369,15 +369,15 @@ mod tests {
         const LINK: &str = "http://localhost:8083/invitations/abc";
         let letter = Letter {
             kind: "invitation",
-            login: Some("dida"),
+            login: Some("sample"),
             link: Some((LINK, OffsetDateTime::UNIX_EPOCH)),
         };
         let body = letter.body();
         assert_eq!(body.matches(LINK).count(), 2);
         assert_eq!(body.matches("1970-01-01 07:00 WIB").count(), 2);
         for text in [
-            "Nama pengguna: dida",
-            "Username: dida",
+            "Nama pengguna: sample",
+            "Username: sample",
             "bukan produk resmi",
             "not an official",
         ] {

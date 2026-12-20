@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn logins() {
-        assert_eq!(normal_login(" Dida.P ").as_deref(), Some("dida.p"));
+        assert_eq!(normal_login(" Sample.P ").as_deref(), Some("sample.p"));
         for text in ["", " ", "a b", "a\0", "é", &"x".repeat(65)] {
             assert_eq!(normal_login(text), None, "{text:?}");
         }
@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn initials_are_one_or_two_letters() {
         for (name, initials) in [
-            ("Rani Wijaya", "RW"),
+            ("Sample Person", "SP"),
             ("operator.one", "O"),
             (" ébé  de la Çam ", "ÉÇ"),
             ("李 小龙", "李小"),
@@ -441,7 +441,7 @@ mod tests {
         for text in ["", "a", "@b", "a@", "a@b@c", "a b@c", "a@b\nc", &long] {
             assert_eq!(normal_email(text), None, "{text:?}");
         }
-        assert_eq!(normal_name(" Dida P ").as_deref(), Some("Dida P"));
+        assert_eq!(normal_name(" Sample P ").as_deref(), Some("Sample P"));
         for text in [" ", "a\nb", &"x".repeat(81)] {
             assert_eq!(normal_name(text), None, "{text:?}");
         }
