@@ -7,8 +7,8 @@ No access to `platform`? The README's Run it steps are enough.
 ## 1. Prerequisites
 
 1. [Homebrew](https://brew.sh), then Docker Desktop: `brew install --cask docker-desktop`. Open it once.
-2. Clone this repo: `git clone https://github.com/mrt3d-sim/auth.git && cd auth`. Optional, members only: clone the private companion
-   repo `platform` next to it (contract, compose stack, check-secrets).
+2. Clone this repo: `git clone https://github.com/mrt3d-sim/auth.git && cd auth`. Optional, members only: clone the private
+   companion repo `platform` next to it (contract, compose stack, check-secrets).
 3. Rust, only if you want to work without containers (section 3 shows the way without it):
 
    ```bash
@@ -28,8 +28,11 @@ export AUTH_POSTGRES_DSN='postgres://mrt3d@127.0.0.1:55435/mrt3d?sslmode=disable
 cargo run
 ```
 
-`AUTH_DEV_MODE=true` lets the service make a signing key that lasts until it stops. In a second terminal, with the same variables: `cargo run -- user create --login me --role owner`, then open
-<http://localhost:8083>. In the compose stack of `platform`: `docker compose exec auth /auth user create --login me --role owner`.
+`AUTH_DEV_MODE=true` lets the service make a signing key, which lasts until the service stops.
+
+In a second terminal, set the same variables and make an account: `cargo run -- user create --login me --role owner`. Then
+open <http://localhost:8083>. In the compose stack of `platform` the command is
+`docker compose exec auth /auth user create --login me --role owner`.
 
 The variables are read from the process environment only; nothing loads `.env` by itself. To use one:
 `cp .env.example .env`, fill it in (never commit it), then `set -a; . ./.env; set +a`.
@@ -61,8 +64,8 @@ export AUTH_TEST_POSTGRES_DSN="$AUTH_POSTGRES_DSN" AUTH_TEST_SMTP_URL=smtp://127
 AUTH_REQUIRE_INFRA=1 cargo test --locked
 ```
 
-Without Rust, in the official image (the two volumes keep downloads and build output between runs; the parent folder is mounted so that
-the contract test finds `../platform`):
+Without Rust, use the official image. The two volumes keep downloads and build output between runs. The command mounts the
+parent folder, so that the contract test finds `../platform`:
 
 ```bash
 docker network create auth-test
@@ -78,8 +81,9 @@ docker run --rm --network auth-test -v "$(dirname "$PWD")":/w -w "/w/$(basename 
 
 Licences and advisories: `brew install cargo-deny`, then `cargo deny check`. CI runs it too.
 
-The pages in a browser (Docker, Node 24 or newer and pnpm; it starts its own PostgreSQL and Mailpit, services on the ports from 4400 and small apps
-on the ports from 4440, a provider that plays Google from 4460, Mailpit on 4480, and removes them, but tests the image `auth`, so build that first):
+The tests in a browser need Docker, Node 24 or newer, and pnpm. They test the image `auth`, so build that first. They start
+everything else themselves and remove it afterwards: PostgreSQL, Mailpit (port 4480), services (ports from 4400), small apps
+(from 4440) and a provider that plays Google (from 4460).
 
 ```bash
 docker build -t auth .
@@ -100,15 +104,16 @@ bash ../platform/scripts/check-secrets.sh .
 
 Everything else works without it, and no test needs it. To switch it on:
 
-1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), in a project of your own, fill in the consent screen. It
-   needs no scopes beyond `openid` and `email`. While it is in testing, add every Google account that may sign in as a test user.
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), open your own project and fill in the consent
+   screen. It needs no scopes beyond `openid` and `email`. While it is in testing, add every Google account that may sign in as
+   a test user.
 2. Create an OAuth client of the type "Web application". Authorized redirect URI, exactly:
-   `http://localhost:8083/google/callback`. When hosted: `AUTH_PUBLIC_ORIGIN` and then `/google/callback`.
-   It needs no JavaScript origin.
-3. Put the client ID into `AUTH_GOOGLE_CLIENT_ID` and the key that belongs to it into `AUTH_GOOGLE_CLIENT_KEY`, in the untracked `.env`,
-   and start the service again. In the compose stack that is the `.env` of `platform`.
-4. Sign in with your username, open <http://localhost:8083/account> and link your Google account; the form asks for your credentials
-   once more. From then on the button on the sign-in page works for you.
+   `http://localhost:8083/google/callback`. When hosted, it is the value of `AUTH_PUBLIC_ORIGIN` followed by
+   `/google/callback`. The client needs no JavaScript origin.
+3. In the untracked `.env`, put the client ID into `AUTH_GOOGLE_CLIENT_ID` and its key into `AUTH_GOOGLE_CLIENT_KEY`. In the
+   compose stack that is the `.env` of `platform`. Start the service again.
+4. Sign in with your username, open <http://localhost:8083/account> and link your Google account. The form asks for your
+   credentials once more. From then on, the button on the sign-in page works for you.
 
 With only one of the two set, the service does not start and says so.
 
@@ -116,13 +121,15 @@ With only one of the two set, the service does not start and says so.
 
 This project is not hosted. Whoever runs the service for others needs this:
 
-1. **TLS at a reverse proxy.** `AUTH_PUBLIC_ORIGIN` and every origin in `AUTH_ALLOWED_ORIGINS` with `https`; the service refuses `http` there,
-   except on localhost. Only the proxy reaches port 8083. Port 9083 (gRPC) stays closed to the outside: only `cms` uses it.
-2. **The address of the client.** Let the proxy overwrite one header with it and name that header in `AUTH_CLIENT_ADDRESS_HEADER`. Overwrite,
-   not pass on: otherwise everybody writes their own address and has no limit. In a list, the last address counts. Without the
-   setting all clients share the allowance of the proxy.
-3. **Limits at the proxy**, before the ones of the service (README, Sign-in and sessions), which then only have to stop what is slow. For nginx,
-   checked with 1.29:
+1. **TLS at a reverse proxy.** `AUTH_PUBLIC_ORIGIN` and every origin in `AUTH_ALLOWED_ORIGINS` must use `https`; the service
+   refuses `http` there, except on localhost. Let only the proxy reach port 8083. Keep port 9083 (gRPC) closed to the outside:
+   only `cms` uses it.
+2. **The client address.** Let the proxy write it into one header, and name that header in `AUTH_CLIENT_ADDRESS_HEADER`. The
+   proxy must overwrite the header and not pass it on. Otherwise everybody can write their own address and has no limit. If
+   the header holds a list, `auth` uses the last address. Without the setting, `auth` sees only the
+   proxy, and all clients share one limit.
+3. **Limits at the proxy.** They come before the limits of the service (README, Sign-in and sessions), which then only have to
+   stop slow attempts. For nginx, checked with 1.29:
 
    ```nginx
    # Empty: no limit, as for the pages without a form and the files.
@@ -148,11 +155,11 @@ This project is not hosted. Whoever runs the service for others needs this:
    ```
 
    With it: `AUTH_CLIENT_ADDRESS_HEADER=X-Real-IP`.
-4. **A domain for nothing else.** Every host below `AUTH_COOKIE_DOMAIN` gets the access cookie and can set one. So put the apps
-   below a sub-domain of their own, such as `auth.sim.example.org` and `cms.sim.example.org` with `AUTH_COOKIE_DOMAIN=sim.example.org`,
-   and never use `example.org` while a blog or a mailing tool lives there.
-5. **Mail with TLS.** `AUTH_SMTP_URL=smtps://<user>:<key>@<host>:465`, or `smtp://<user>:<key>@<host>:587?tls=required`. Percent-encode user and
-   key (`@` is `%40`, `/` is `%2F`). The certificate of the server must be signed by a public authority; the image brings the roots. The
-   admin waits up to 8 s for the mail server, and after that gets the link to hand over. Without mail, people cannot give themselves
-   another address.
-6. **A signing key** in `AUTH_SIGNING_KEY` or `AUTH_KEY_FILE`, and `AUTH_DEV_MODE` unset.
+4. **A domain for nothing else.** Every host below `AUTH_COOKIE_DOMAIN` gets the access cookie and can set one. So give the
+   apps their own sub-domain: for example `auth.sim.example.org` and `cms.sim.example.org`, with
+   `AUTH_COOKIE_DOMAIN=sim.example.org`. Never use `example.org` while a blog or a mailing tool lives there.
+5. **Mail with TLS.** Set `AUTH_SMTP_URL=smtps://<user>:<key>@<host>:465`, or
+   `smtp://<user>:<key>@<host>:587?tls=required`. Percent-encode user and key (`@` is `%40`, `/` is `%2F`). A public authority
+   must have signed the certificate of the server; the image brings the roots. The admin waits up to 8 s for the mail server,
+   and after that gets the link to hand over. Without mail, people cannot give themselves another address.
+6. **A signing key.** Set `AUTH_SIGNING_KEY` or `AUTH_KEY_FILE`, and leave `AUTH_DEV_MODE` unset.
