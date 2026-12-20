@@ -40,11 +40,11 @@ Full stack: `make up` from `../platform`.
 | `grpc.rs`, `proto.rs`, `proto/` | The 25 calls: they translate between messages and `accounts/`, nothing more |
 | `access.rs` | The rules, each once: `Actor` (who acts), `Change` (a change with its audit rows and events), `Reason` |
 | `accounts/` | `users.rs`, `roles.rs`, `links.rs`: what the admin changes; `linked.rs`: the Google account |
-| `events.rs`, `mail.rs` | RabbitMQ in the background, and the two messages; neither can fail a call |
+| `events.rs`, `mail.rs` | RabbitMQ in the background, and the messages; neither can fail a call |
 | `session_api.rs` | `/v1/session*`, the key set, CORS, `Visit` (who sends a request) |
 | `session.rs` | Start, rotate and end a session |
 | `accounts.rs` | `Person` with permissions, what the command line and the person change |
-| `keys.rs`, `cookies.rs`, `return_to.rs`, `limit.rs`, `hash.rs`, `audit.rs` | One job each |
+| `keys.rs`, `cookies.rs`, `return_to.rs`, `limit.rs`, `client.rs`, `hash.rs`, `audit.rs` | One job each |
 | `i18n/`, `icons.rs`, `assets.rs`, `head.js`, `public/` | Texts, pictures and files of the pages |
 | `main.rs`, `config.rs`, `log.rs` | Command line, settings, log lines |
 

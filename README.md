@@ -70,7 +70,8 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 | `AUTH_ADDR` | `0.0.0.0:8083` | IP address and port to listen on |
 | `AUTH_GRPC_ADDR` | `0.0.0.0:9083` | IP address and port of the gRPC interface. For `cms` only; never open it to other machines |
 | `AUTH_PUBLIC_ORIGIN` | `http://localhost:8083` | Origin of this service in the browser, and the issuer in its tokens. With `https` the cookies are `Secure` |
-| `AUTH_ALLOWED_ORIGINS` | ports 8082, 5173, 5174 of `http://localhost` | The apps, separated by commas: where a person may be sent back to, and whose pages may call with cookies. `*` is refused |
+| `AUTH_ALLOWED_ORIGINS` | ports 8082, 5173, 5174 of `http://localhost` | The apps, separated by commas: where a person may be sent back to, and whose pages may call with cookies. `*` is refused, and so is `http` anywhere but on localhost, here and in `AUTH_PUBLIC_ORIGIN` |
+| `AUTH_CLIENT_ADDRESS_HEADER` | none | The header in which a reverse proxy writes the address of the client, for the limits. Only with a proxy that overwrites it ([SETUP.md](SETUP.md), section 6). Without it the peer is the client |
 | `AUTH_ADMIN_URL` | `http://localhost:8082/admin` | Start page of a person who may do more than control the simulation |
 | `AUTH_HOME_URL` | `http://localhost:5173/` | Start page of everybody else |
 | `AUTH_LANDING_URL` | `http://localhost:4321/` | Where the mark in the header leads: the landing page |
@@ -79,7 +80,7 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 | `AUTH_KEY_FILE` | none; in the image `/var/lib/auth/signing-key` | A file with such a value, for example on a volume. In development the service puts the key there that it made, so that it survives a restart and `auth token mint` can use it |
 | `AUTH_DEV_MODE` | `false` | `true`: without a key the service makes one, and without a file that key lasts until it stops. Only for one machine; never set it where the service is hosted |
 | `AUTH_SIGNING_KEY_PREVIOUS` | none | The key before, so that tokens it signed still count |
-| `AUTH_SMTP_URL` | none | Mail server, `smtp://<host>:<port>`, without TLS and credentials. Empty: no mail, and an admin hands the link over |
+| `AUTH_SMTP_URL` | none | Mail server: `smtp://<host>:<port>`, with TLS `smtps://<user>:<key>@<host>:465` or `smtp://<user>:<key>@<host>:587?tls=required` (STARTTLS), both parts percent-encoded. A login without TLS is refused, and with an `https` origin also a mail server on another machine without TLS. Empty: no mail, and an admin hands the link over |
 | `AUTH_MAIL_FROM` | `mrt3d-sim@localhost` | Sender of the messages |
 | `AUTH_AMQP_URL` | none | RabbitMQ, `amqp://…`. Empty: no events |
 | `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_KEY` | none | The client for sign-in with Google ([SETUP.md](SETUP.md), section 5). Both or none. Without them there is no button, and the routes answer 404 |
@@ -135,12 +136,20 @@ refresh by themselves. A key that the service made goes away with its container.
   hour), issuer, audience, expiry, time of issue and nonce. A restart of `auth` ends the sign-ins that are at Google at that moment.
 - **Return address:** parsed as a URL; its origin must be one of the apps (or it is `/account`), otherwise the start page is used.
 - **Stored** is an Argon2id hash (64 MiB, 3 rounds). An unknown username costs the same time and gets the same answer.
+- **New credentials** are 15 to 256 characters, not one character again and again, and not the username.
+- **Another address:** when the address of an account changes or is taken away, the old one gets a message, without the new one.
 - **Limit:** per username 5 attempts and then one per minute, over all 30 and then one per 5 seconds. It slows down and never
   locks. A browser that signed in before has its own 5 attempts, so a flood of guesses does not keep its user out. A
   restart clears the limit.
+- **Limits per client address**, asked before the shared ones, so that one client cannot use those up: 15 wrong sign-ins and then one per
+  10 seconds, 10 requests on `/forgot` and then one per 2 minutes, 20 departures to Google and 20 ways back and then one per
+  10 seconds, 30 requests to pages of links and then one per 5 seconds. Over all, 60 people may leave for Google at once and then one
+  per second. Beyond that the answer is a page with 429 and `Retry-After`. An IPv6 address counts as its /64. The address is only a
+  keyed hash in memory: in no log and no table. Behind Docker on one machine all browsers have the same one.
 - **Sessions** end after 12 hours without use and 7 days after sign-in. The refresh token works once; the database has only its
   hash. One that comes back more than 10 seconds later ends the session, because then there is a copy. Within 10 seconds
-  it is another tab.
+  it is another tab. A copy that was used within them is found at a later refresh: the session also ends when it has gone on with a
+  newer token than the one that comes in.
 - **Cookies:** over https the refresh cookie is `__Host-mrt3d_refresh`, which no other site of the domain can set; over http it is
   `mrt3d_refresh`.
 - **Origin:** every POST needs the `Origin` of an app or of this service. Only `GET /v1/session` and `POST /v1/session/refresh` can be
@@ -168,7 +177,7 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | `invitation.created`, `invitation.revoked`, `invitation.accepted` | Invitations |
 | `session.signed_in`, `session.signed_out` | One session |
 | `session.revoked` | Sessions ended by an admin or on the account page |
-| `session.reused` | A refresh token came back, so the session ended |
+| `session.reused` | A refresh token came back, or the session went on without it, so it ended |
 | `session.throttled` | The first refused attempt in a row |
 | `token.minted` | `auth token mint` |
 

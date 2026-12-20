@@ -111,3 +111,47 @@ Everything else works without it, and no test needs it. To switch it on:
    once more. From then on the button on the sign-in page works for you.
 
 With only one of the two set, the service does not start and says so.
+
+## 6. Hosting
+
+This project is not hosted. Whoever runs the service for others needs this:
+
+1. **TLS at a reverse proxy.** `AUTH_PUBLIC_ORIGIN` and every origin in `AUTH_ALLOWED_ORIGINS` with `https`; the service refuses `http` there,
+   except on localhost. Only the proxy reaches port 8083. Port 9083 (gRPC) stays closed to the outside: only `cms` uses it.
+2. **The address of the client.** Let the proxy overwrite one header with it and name that header in `AUTH_CLIENT_ADDRESS_HEADER`. Overwrite,
+   not pass on: otherwise everybody writes their own address and has no limit. In a list, the last address counts. Without the
+   setting all clients share the allowance of the proxy.
+3. **Limits at the proxy**, before the ones of the service (README, Sign-in and sessions), which then only have to stop what is slow. For nginx,
+   checked with 1.29:
+
+   ```nginx
+   # Empty: no limit, as for the pages without a form and the files.
+   map "$request_method $uri" $auth_client {
+     default "";
+     "~^POST /(sign-in|forgot)$" $binary_remote_addr;
+     "~^(GET|POST) /(google|invitations|setup)/" $binary_remote_addr;
+   }
+   limit_req_zone $auth_client zone=auth:10m rate=30r/m;
+
+   server {
+     listen 443 ssl;
+     server_name auth.sim.example.org;
+     # ssl_certificate and ssl_certificate_key
+     location / {
+       limit_req zone=auth burst=30 nodelay;
+       limit_req_status 429;
+       proxy_set_header Host $host;
+       proxy_set_header X-Real-IP $remote_addr;
+       proxy_pass http://127.0.0.1:8083;
+     }
+   }
+   ```
+
+   With it: `AUTH_CLIENT_ADDRESS_HEADER=X-Real-IP`.
+4. **A domain for nothing else.** Every host below `AUTH_COOKIE_DOMAIN` gets the access cookie and can set one. So put the apps
+   below a sub-domain of their own, such as `auth.sim.example.org` and `cms.sim.example.org` with `AUTH_COOKIE_DOMAIN=sim.example.org`,
+   and never use `example.org` while a blog or a mailing tool lives there.
+5. **Mail with TLS.** `AUTH_SMTP_URL=smtps://<user>:<key>@<host>:465`, or `smtp://<user>:<key>@<host>:587?tls=required`. Percent-encode user and
+   key (`@` is `%40`, `/` is `%2F`). The certificate of the server must be signed by a public authority; the image brings the roots. A call of the
+   admin waits one second for the mail server, so choose one that is near: after that the admin gets the link to hand over.
+6. **A signing key** in `AUTH_SIGNING_KEY` or `AUTH_KEY_FILE`, and `AUTH_DEV_MODE` unset.
