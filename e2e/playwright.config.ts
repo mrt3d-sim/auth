@@ -9,6 +9,8 @@ export default defineConfig({
   forbidOnly: Boolean(process.env['CI']),
   globalSetup: './setup.ts',
   timeout: 30_000,
+  // To sign in takes one hash of 64 MiB: a moment, but seconds on a busy machine.
+  expect: { timeout: 15_000 },
   use: { actionTimeout: 10_000, locale: 'id-ID', timezoneId: 'Asia/Jakarta', trace: 'retain-on-failure' },
   projects: [
     ...Object.entries(viewports).map(([name, [width, height]]) => ({
