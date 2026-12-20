@@ -65,7 +65,9 @@ for (const lang of ['id', 'en'] as const) {
     await everyPage(page, stack, async (name) => {
       const bar = page.getByTestId('disclaimer');
       await expect(bar, name).toHaveText(lang === 'id' ? DISCLAIMER_ID : DISCLAIMER_EN, { useInnerText: true });
-      const found = await bar.evaluate((element) => {
+      const found = await bar.evaluate(async (element) => {
+        // Until then the text is in another font, which is wider.
+        await document.fonts.ready;
         const box = element.getBoundingClientRect();
         const text = element.querySelector('p')?.getBoundingClientRect();
         const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
