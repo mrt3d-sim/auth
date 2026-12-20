@@ -316,11 +316,11 @@ pub async fn forgot(
             else {
                 return;
             };
+            let page = app.config.page(&format!("/setup/{}", link.code));
             let letter = Letter {
                 kind: "setup",
                 login: &login,
-                link: &app.config.page(&format!("/setup/{}", link.code)),
-                expires_at: link.expires_at,
+                link: Some((&page, link.expires_at)),
             };
             if let Some(mailer) = &app.config.mailer {
                 mailer.send(&email, &letter, IN_THE_BACKGROUND).await;

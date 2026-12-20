@@ -10,7 +10,9 @@ use crate::{
     App,
     accounts::{self, Person},
     audit,
-    events::{Event, Events},
+    events::Event,
+    log::spawn,
+    mail::{IN_THE_BACKGROUND, Letter},
     session,
 };
 
@@ -203,8 +205,10 @@ pub async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx
 pub struct Change {
     pub db: Transaction<'static, Postgres>,
     pub actor: Actor,
-    events: Events,
+    app: App,
     to_send: Vec<Event>,
+    /// Addresses that an account had until this change, with its login.
+    left: Vec<(String, String)>,
 }
 
 impl Change {
@@ -214,14 +218,20 @@ impl Change {
         Ok(Self {
             db,
             actor,
-            events: app.events.clone(),
+            app: app.clone(),
             to_send: Vec::new(),
+            left: Vec::new(),
         })
     }
 
     /// The other services learn it after the commit.
     pub fn announce(&mut self, event: Event) {
         self.to_send.push(event);
+    }
+
+    /// After the commit this address hears that the account left it: somebody else may have done that.
+    pub fn leaves(&mut self, email: String, login: &str) {
+        self.left.push((email, login.to_owned()));
     }
 
     /// The audit row; see `audit::record` for what `detail` may not hold.
@@ -237,7 +247,20 @@ impl Change {
 
     pub async fn commit(self) -> Result<(), Refusal> {
         self.db.commit().await?;
-        self.events.send(&self.to_send);
+        self.app.events.send(&self.to_send);
+        for (email, login) in self.left {
+            let config = self.app.config.clone();
+            spawn(async move {
+                let letter = Letter {
+                    kind: "address",
+                    login: &login,
+                    link: None,
+                };
+                if let Some(mailer) = &config.mailer {
+                    mailer.send(&email, &letter, IN_THE_BACKGROUND).await;
+                }
+            });
+        }
         Ok(())
     }
 }

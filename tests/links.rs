@@ -548,6 +548,61 @@ async fn a_forgotten_account_gets_a_link_and_nobody_learns_whether_it_exists() {
     db.drop().await;
 }
 
+/// An address that somebody else took away is the last place where the person can hear of it.
+#[tokio::test]
+async fn the_old_address_hears_that_the_account_left_it() {
+    let Some((smtp, mailpit)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = start("left").await else {
+        return;
+    };
+    let (first, second, third) = (fresh("first"), fresh("second"), fresh("third"));
+    let sql = format!("UPDATE auth.users SET email = '{first}' WHERE login = 'edi'");
+    run(&pool, &sql).await.unwrap();
+    let app = app(&pool, &[("AUTH_SMTP_URL", &smtp)]);
+    let edi = id_of(&pool, "edi").await;
+    let mut users = UserServiceClient::new(auth::grpc(app.clone()));
+    let mut update = async |name: &str, email: &str| {
+        let message = UpdateUserRequest {
+            user_id: edi.clone(),
+            display_name: name.into(),
+            email: email.into(),
+        };
+        let request = request(&app, "olga", message).await;
+        users.update_user(request).await
+    };
+
+    let (log, _guard) = Log::start();
+    // An administrator; another name, a refused address and the same one are no reason to write.
+    update("Edi", &first).await.unwrap();
+    update("Edi", "nothing").await.unwrap_err();
+    update("Edi", &second).await.unwrap();
+    // The person, and then the administrator takes the address away.
+    let mut browser = Browser::new(&auth::router(app.clone()));
+    browser.sign_in("edi", RIGHT).await.location();
+    for _ in 0..2 {
+        let fields = [("email", &*third), ("current", RIGHT)];
+        browser.post("/account/email", &fields).await.location();
+    }
+    update("Edi", "").await.unwrap();
+
+    for old in [&first, &second, &third] {
+        let message = messages(&mailpit, old, 1).await.remove(0);
+        assert_eq!(
+            message["Subject"],
+            "Alamat e-mail akun MRT3D Sim Anda berubah / The e-mail address of your MRT3D Sim account changed"
+        );
+        let text = message["Text"].as_str().unwrap();
+        assert!(text.contains("Username: edi") && text.contains("Nama pengguna: edi"));
+        // Nothing that only the owner of the new address should know.
+        assert!(!text.contains("example.org"), "{text}");
+    }
+    let lines = serde_json::to_string(&log.take()).unwrap();
+    assert!(!lines.contains("example.org"), "{lines}");
+    db.drop().await;
+}
+
 /// Anybody can press the button on `/forgot`, for any name.
 #[tokio::test]
 async fn a_stranger_cannot_end_the_link_of_an_administrator() {

@@ -1,4 +1,4 @@
-//! The two messages of this service: an invitation and a set-up link. Plain text, Indonesian and then English. A link
+//! The messages of this service: an invitation, a set-up link, and word to an address that an account had until now. Plain text, Indonesian and then English. A link
 //! that could not be mailed is handed over in another way, so a mail server in trouble never fails a call.
 
 use std::time::Duration;
@@ -27,11 +27,11 @@ pub struct Mailer {
 }
 
 pub struct Letter<'a> {
-    /// `invitation` or `setup`, a part of the keys of the catalogs.
+    /// `invitation`, `setup` or `address`, a part of the keys of the catalogs.
     pub kind: &'static str,
     pub login: &'a str,
-    pub link: &'a str,
-    pub expires_at: OffsetDateTime,
+    /// With its end. `None` in a message that only tells something.
+    pub link: Option<(&'a str, OffsetDateTime)>,
 }
 
 impl Letter<'_> {
@@ -42,17 +42,19 @@ impl Letter<'_> {
 
     fn body(&self) -> String {
         let intro = format!("mail.{}.intro", self.kind);
-        let until = jakarta(self.expires_at);
         let in_one = |lang| {
-            [
-                t(&intro, lang),
-                &format!("{}: {}", t("sign_in.login", lang), self.login),
-                &format!("{}\n{}", t("mail.open", lang), self.link),
-                &format!("{} {until}.", t("mail.until", lang)),
-                t("mail.ignore", lang),
-                t("disclaimer", lang),
-            ]
-            .join("\n\n")
+            let t = |key| t(key, lang).to_owned();
+            let mut parts = vec![t(&intro), format!("{}: {}", t("sign_in.login"), self.login)];
+            match self.link {
+                Some((link, expires_at)) => parts.extend([
+                    format!("{}\n{link}", t("mail.open")),
+                    format!("{} {}.", t("mail.until"), jakarta(expires_at)),
+                    t("mail.ignore"),
+                ]),
+                None => parts.push(t("mail.address.act")),
+            }
+            parts.push(t("disclaimer"));
+            parts.join("\n\n")
         };
         format!("{}\n\n----\n\n{}\n", in_one(Lang::Id), in_one(Lang::En))
     }
@@ -267,8 +269,7 @@ mod tests {
     const FOR_TEST: Letter = Letter {
         kind: "setup",
         login: "edi",
-        link: "http://localhost:8083/setup/abc",
-        expires_at: OffsetDateTime::UNIX_EPOCH,
+        link: None,
     };
 
     #[tokio::test]
@@ -355,14 +356,14 @@ mod tests {
 
     #[test]
     fn a_letter_has_both_languages_and_everything_to_act_on() {
+        const LINK: &str = "http://localhost:8083/invitations/abc";
         let letter = Letter {
             kind: "invitation",
             login: "dida",
-            link: "http://localhost:8083/invitations/abc",
-            expires_at: OffsetDateTime::UNIX_EPOCH,
+            link: Some((LINK, OffsetDateTime::UNIX_EPOCH)),
         };
         let body = letter.body();
-        assert_eq!(body.matches(letter.link).count(), 2);
+        assert_eq!(body.matches(LINK).count(), 2);
         assert_eq!(body.matches("1970-01-01 07:00 WIB").count(), 2);
         for text in [
             "Nama pengguna: dida",
@@ -372,8 +373,16 @@ mod tests {
         ] {
             assert!(body.contains(text), "{body}");
         }
-        for kind in ["invitation", "setup"] {
-            let letter = Letter { kind, ..letter };
+        for (kind, link) in [
+            ("invitation", letter.link),
+            ("setup", letter.link),
+            ("address", None),
+        ] {
+            let letter = Letter {
+                kind,
+                link,
+                ..letter
+            };
             assert!(!letter.subject().contains("mail."), "{}", letter.subject());
             assert!(!letter.body().contains("mail."), "{}", letter.body());
         }

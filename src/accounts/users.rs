@@ -204,6 +204,9 @@ pub async fn update(
     if changed.contains(&"email") {
         // One may be on its way to the old address.
         links::revoke_setup(&mut change.db, id, false).await?;
+        if let Some(old) = user.email {
+            change.leaves(old, &user.person.login);
+        }
     }
     let detail = json!({ "changed": changed });
     let target = id.to_string();
@@ -217,13 +220,19 @@ pub async fn update(
 /// it. The proof that the account is theirs is for the caller.
 pub async fn set_own_email(change: &mut Change, email: &str) -> Result<(), Refusal> {
     let id = change.actor.person.id;
-    sqlx::query(
-        "UPDATE auth.users SET email = $2, email_set_by = NULL, updated_at = now() WHERE id = $1",
+    let email = optional_email(email)?;
+    let old: Option<String> = sqlx::query_scalar(
+        "UPDATE auth.users SET email = $2, email_set_by = NULL, updated_at = now() WHERE id = $1
+         RETURNING old.email",
     )
     .bind(id)
-    .bind(optional_email(email)?)
-    .execute(&mut *change.db)
+    .bind(&email)
+    .fetch_one(&mut *change.db)
     .await?;
+    if let Some(old) = old.filter(|old| Some(old) != email.as_ref()) {
+        let login = change.actor.person.login.clone();
+        change.leaves(old, &login);
+    }
     links::revoke_setup(&mut change.db, id, false).await?;
     let target = id.to_string();
     let detail = json!({ "changed": ["email"] });

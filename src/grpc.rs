@@ -264,8 +264,7 @@ async fn setup_link(app: &App, user: &users::User, link: Link) -> SetupLink {
     let letter = Letter {
         kind: "setup",
         login: &user.person.login,
-        link: &url,
-        expires_at: link.expires_at,
+        link: Some((&url, link.expires_at)),
     };
     let email_sent = mailed(app, user.email.as_deref(), &letter).await;
     SetupLink {
@@ -599,8 +598,7 @@ impl InvitationService for App {
         let letter = Letter {
             kind: "invitation",
             login: &invitation.login,
-            link: &accept_url,
-            expires_at: link.expires_at,
+            link: Some((&accept_url, link.expires_at)),
         };
         let email_sent = mailed(self, Some(&invitation.email), &letter).await;
         Ok(Response::new(CreateInvitationResponse {

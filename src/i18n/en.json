@@ -134,6 +134,9 @@
   "mail.invitation.intro": "You are invited to use MRT3D Sim, a 3D simulation of an MRT station.",
   "mail.setup.subject": "New password for MRT3D Sim",
   "mail.setup.intro": "A new password was requested for your account in MRT3D Sim.",
+  "mail.address.subject": "The e-mail address of your MRT3D Sim account changed",
+  "mail.address.intro": "The e-mail address of your account in MRT3D Sim was just changed or removed. Messages for this account no longer go to this address.",
+  "mail.address.act": "If you did not do this and know nothing about it, tell an owner of MRT3D Sim soon.",
   "mail.open": "To choose a password of your own, please open this link:",
   "mail.until": "The link works once, until",
   "mail.ignore": "If you did not expect this message, ignore it. Nothing changes."

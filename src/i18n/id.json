@@ -134,6 +134,9 @@
   "mail.invitation.intro": "Anda diundang untuk memakai MRT3D Sim, simulasi 3D sebuah stasiun MRT.",
   "mail.setup.subject": "Kata sandi baru untuk MRT3D Sim",
   "mail.setup.intro": "Ada permintaan kata sandi baru untuk akun Anda di MRT3D Sim.",
+  "mail.address.subject": "Alamat e-mail akun MRT3D Sim Anda berubah",
+  "mail.address.intro": "Alamat e-mail akun Anda di MRT3D Sim baru saja diganti atau dihapus. Pesan untuk akun ini tidak lagi dikirim ke alamat ini.",
+  "mail.address.act": "Jika perubahan ini bukan dari Anda dan Anda tidak mengetahuinya, segera hubungi pemilik (owner) MRT3D Sim.",
   "mail.open": "Buka tautan ini untuk memilih kata sandi Anda sendiri:",
   "mail.until": "Tautan ini bekerja satu kali, sampai",
   "mail.ignore": "Jika Anda tidak menunggu pesan ini, abaikan saja. Tidak ada yang berubah."
