@@ -31,6 +31,7 @@
   "problem.links": "Too many requests for a link. Wait ten minutes and try again.",
   "problem.renewed": "Your session was just renewed, so the form was not saved yet. Send it once more.",
   "problem.length": "The new password must have 15 to 256 characters.",
+  "problem.simple": "The new password must not be one character repeated, and not the same as the username.",
   "problem.differ": "The two entries of the new password differ. Type both again.",
   "problem.name": "The display name must have 1 to 80 characters.",
   "problem.email": "This is not an e-mail address. Nothing has changed.",

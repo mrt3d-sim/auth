@@ -120,6 +120,12 @@ async fn changes_the_name_the_credentials_and_the_sessions_of_oneself() {
     for (current, first, second, text) in [
         (RIGHT, NEW, RIGHT, "tidak sama"),
         (RIGHT, "hunter2", "hunter2", "15 sampai 256"),
+        (
+            RIGHT,
+            "aaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaa",
+            "satu karakter yang diulang",
+        ),
         (WRONG, NEW, NEW, "Kata sandi yang sekarang salah"),
     ] {
         let fields = [("current", current), ("password", first), ("again", second)];

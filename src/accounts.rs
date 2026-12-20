@@ -111,19 +111,28 @@ pub fn normal_name(text: &str) -> Option<String> {
     valid.then(|| name.to_owned())
 }
 
-/// Whether this can be a new password.
-pub fn fits(password: &str) -> bool {
-    (MIN_PASSWORD..=MAX_PASSWORD).contains(&password.chars().count())
-        && !password.contains(char::is_control)
+/// Why this cannot be a new password for `login`, as a key of the catalogs.
+pub fn problem_of(password: &str, login: &str) -> Option<&'static str> {
+    let first = password.chars().next();
+    if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&password.chars().count())
+        || password.contains(char::is_control)
+    {
+        Some("length")
+    } else if password.chars().all(|c| Some(c) == first) || password.to_lowercase() == login {
+        Some("simple")
+    } else {
+        None
+    }
 }
 
-async fn new_hash(password: String) -> Result<String, String> {
-    if !fits(&password) {
-        return Err(format!(
+async fn new_hash(password: String, login: &str) -> Result<String, String> {
+    match problem_of(&password, login) {
+        None => hash::create(password).await,
+        Some("length") => Err(format!(
             "a password is one line of {MIN_PASSWORD} to {MAX_PASSWORD} characters"
-        ));
+        )),
+        Some(_) => Err("a password is not one character repeated, and not the username".into()),
     }
-    hash::create(password).await
 }
 
 fn text(error: sqlx::Error) -> String {
@@ -169,7 +178,7 @@ pub async fn create(
         let known = known.join(", ");
         return Err(format!("there is no role {role}; the roles are {known}"));
     }
-    let hash = new_hash(password).await?;
+    let hash = new_hash(password, &login).await?;
 
     let creation = async {
         let mut tx = access::begin(pool).await?;
@@ -256,13 +265,14 @@ pub async fn set_credentials(
     login: &str,
     password: String,
 ) -> Result<Event, String> {
-    let hash = new_hash(password).await?;
+    let login = normal_login(login).unwrap_or_default();
+    let hash = new_hash(password, &login).await?;
     let changed = async {
         let mut tx = access::begin(pool).await?;
         let id: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM auth.users WHERE login = $1 AND status <> 'deleted'",
         )
-        .bind(normal_login(login))
+        .bind(login)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(id) = id else { return Ok(None) };
@@ -376,6 +386,26 @@ mod tests {
         assert_eq!(normal_login(" Dida.P ").as_deref(), Some("dida.p"));
         for text in ["", " ", "a b", "a\0", "é", &"x".repeat(65)] {
             assert_eq!(normal_login(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn new_passwords() {
+        const LOGIN: &str = "a.long.username";
+        let long = "ab".repeat(128);
+        for (password, problem) in [
+            ("a few good words", None),
+            (&long, None),
+            ("fourteen chars", Some("length")),
+            (&format!("{long}a"), Some("length")),
+            ("two lines of it\nor more", Some("length")),
+            ("aaaaaaaaaaaaaaa", Some("simple")),
+            ("\u{1F687}".repeat(15).as_str(), Some("simple")),
+            (LOGIN, Some("simple")),
+            ("A.Long.Username", Some("simple")),
+            ("a.long.username!", None),
+        ] {
+            assert_eq!(problem_of(password, LOGIN), problem, "{password:?}");
         }
     }
 

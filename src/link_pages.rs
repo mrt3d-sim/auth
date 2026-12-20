@@ -146,14 +146,8 @@ pub async fn setup_page(
 }
 
 /// What is wrong with new credentials, as a key of the catalogs.
-pub fn problem_of(password: &str, again: &str) -> Option<&'static str> {
-    if !accounts::fits(password) {
-        Some("length")
-    } else if password != again {
-        Some("differ")
-    } else {
-        None
-    }
+pub fn problem_of(password: &str, again: &str, login: &str) -> Option<&'static str> {
+    accounts::problem_of(password, login).or_else(|| (password != again).then_some("differ"))
 }
 
 type Sent = Result<Form<NewCredentials>, FormRejection>;
@@ -198,7 +192,7 @@ async fn use_link(
     let wrong_name = kind == "invitation" && accounts::normal_name(&sent.display_name).is_none();
     let problem = wrong_name
         .then_some("name")
-        .or_else(|| problem_of(&sent.password, &sent.again));
+        .or_else(|| problem_of(&sent.password, &sent.again, &found.login));
     if problem.is_some() {
         let status = StatusCode::UNPROCESSABLE_ENTITY;
         let name = &sent.display_name;

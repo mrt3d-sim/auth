@@ -292,7 +292,7 @@ pub async fn change(
     };
     let refuse =
         async |status, problem| show(&app, &visitor, &actor, status, None, Some(problem)).await;
-    if let Some(problem) = problem_of(&sent.password, &sent.again) {
+    if let Some(problem) = problem_of(&sent.password, &sent.again, &actor.person.login) {
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, problem).await;
     }
     let stored = match prove(&app, &visitor, &headers, &actor, sent.current).await {

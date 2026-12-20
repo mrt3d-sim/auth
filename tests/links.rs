@@ -130,6 +130,12 @@ async fn an_invitation_makes_one_account_and_signs_it_in() {
             "short hunter2",
             "harus 15 sampai 256",
         ),
+        (
+            "Nia",
+            "................",
+            "................",
+            "satu karakter yang diulang",
+        ),
         ("Nia", NEW, RIGHT, "tidak sama"),
         (" ", NEW, NEW, "Nama tampilan harus"),
     ] {

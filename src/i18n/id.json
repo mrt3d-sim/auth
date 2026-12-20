@@ -31,6 +31,7 @@
   "problem.links": "Terlalu banyak permintaan tautan. Tunggu sepuluh menit, lalu coba lagi.",
   "problem.renewed": "Sesi Anda baru saja diperbarui, jadi formulir tadi belum disimpan. Kirim sekali lagi.",
   "problem.length": "Kata sandi baru harus 15 sampai 256 karakter.",
+  "problem.simple": "Kata sandi baru tidak boleh berupa satu karakter yang diulang, dan tidak boleh sama dengan nama pengguna.",
   "problem.differ": "Kedua isian kata sandi baru tidak sama. Ketik lagi keduanya.",
   "problem.name": "Nama tampilan harus 1 sampai 80 karakter.",
   "problem.email": "Ini bukan alamat e-mail. Tidak ada yang berubah.",

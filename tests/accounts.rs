@@ -300,6 +300,16 @@ async fn the_command_line_makes_accounts() {
         (vec!["--login", "a"], &long, "15 to 256 characters"),
         (
             vec!["--login", "a"],
+            "zzzzzzzzzzzzzzzz",
+            "not one character repeated",
+        ),
+        (
+            vec!["--login", "a-long-username"],
+            "A-Long-Username",
+            "not the username",
+        ),
+        (
+            vec!["--login", "a"],
             "two lines of it\nare one too many",
             "one line",
         ),
