@@ -1,5 +1,6 @@
 use std::{net::SocketAddr, path::PathBuf};
 
+use axum::http::HeaderName;
 use lapin::uri::AMQPUri;
 use sqlx::postgres::PgConnectOptions;
 use url::Url;
@@ -43,6 +44,8 @@ pub struct Config {
     pub key_file: Option<PathBuf>,
     /// On a machine for development the service may make its own key (decision 243).
     pub dev_mode: bool,
+    /// Where the reverse proxy writes the address of the client. `None`: the peer is the client.
+    pub client_address_header: Option<HeaderName>,
 }
 
 impl Config {
@@ -130,6 +133,12 @@ impl Config {
             Some("true") => true,
             Some(_) => return Err("AUTH_DEV_MODE must be true or false"),
         };
+        let client_address_header = value("AUTH_CLIENT_ADDRESS_HEADER")
+            .map(|name| name.parse())
+            .transpose()
+            .map_err(
+                |_| "AUTH_CLIENT_ADDRESS_HEADER must be the name of a header like X-Real-IP",
+            )?;
         let address = |name, default| or(name, default).parse().ok();
         Ok(Self {
             postgres: dsn
@@ -153,6 +162,7 @@ impl Config {
             google,
             key_file: value("AUTH_KEY_FILE").map(PathBuf::from),
             dev_mode,
+            client_address_header,
             public_origin,
             allowed_origins,
         })
@@ -225,6 +235,7 @@ mod tests {
             "AUTH_SIGNING_KEY_PREVIOUS",
             "AUTH_KEY_FILE",
             "AUTH_DEV_MODE",
+            "AUTH_CLIENT_ADDRESS_HEADER",
             "AUTH_SMTP_URL",
             "AUTH_MAIL_FROM",
             "AUTH_AMQP_URL",
@@ -240,6 +251,7 @@ mod tests {
             assert_eq!(config.public_origin, "http://localhost:8083");
             assert!(config.key_file.is_none() && config.mailer.is_none());
             assert!(config.amqp.is_none() && config.google.is_none());
+            assert!(config.client_address_header.is_none());
             assert_eq!(
                 config.allowed_origins,
                 [
@@ -308,6 +320,7 @@ mod tests {
         const { assert!(!Is::<crate::account_page::Change>::DEBUG) };
         const { assert!(!Is::<Mailer>::DEBUG) };
         const { assert!(!Is::<Client>::DEBUG) };
+        const { assert!(!Is::<crate::client::Client>::DEBUG) };
         const { assert!(!Is::<google::Google>::DEBUG) };
         const { assert!(!Is::<google::Flow>::DEBUG) };
         const { assert!(!Is::<google::Intent>::DEBUG) };
@@ -370,6 +383,7 @@ mod tests {
             ),
             ("AUTH_SIGNING_KEY", &["x", "AAAA"]),
             ("AUTH_DEV_MODE", &["1", "yes", "TRUE", " true"]),
+            ("AUTH_CLIENT_ADDRESS_HEADER", &["X Real IP", "X-Real-IP:"]),
             ("AUTH_AMQP_URL", &["amqps://mq:5671", "mq:5672"]),
             (
                 "AUTH_SMTP_URL",

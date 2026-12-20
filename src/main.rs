@@ -203,8 +203,8 @@ async fn serve(config: Result<Config, &'static str>) -> Outcome {
     let app = App::new(pool, config, keys, 1);
     let grpc = axum::serve(grpc_listener, auth::grpc(app.clone()))
         .with_graceful_shutdown(told(stopped.clone()));
-    let server =
-        axum::serve(listener, auth::router(app)).with_graceful_shutdown(told(stopped.clone()));
+    let service = auth::router(app).into_make_service_with_connect_info::<SocketAddr>();
+    let server = axum::serve(listener, service).with_graceful_shutdown(told(stopped.clone()));
     tokio::spawn(async move {
         stop.await;
         let _ = stopping.send(true);

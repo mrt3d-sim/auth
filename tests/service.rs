@@ -244,13 +244,16 @@ async fn process_migrates_serves_and_stops_on_sigterm() {
     // Never finishes its request; it must not block the shutdown.
     let mut stuck = TcpStream::connect(&addr).unwrap();
     stuck.write_all(b"GET /healthz").unwrap();
-    let mut stream = TcpStream::connect(&addr).unwrap();
-    stream
-        .write_all(b"GET /readyz HTTP/1.1\r\nHost: auth\r\nConnection: close\r\n\r\n")
-        .unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    // The second one has an allowance for each client, so it needs the address of the peer.
+    for (path, status) in [("/readyz", "200 OK"), ("/setup/unknown", "404")] {
+        let mut stream = TcpStream::connect(&addr).unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nHost: auth\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let expected = format!("HTTP/1.1 {status}");
+        assert!(response.starts_with(&expected), "{response}");
+    }
 
     let kill = format!("kill -TERM {}", process.id());
     let killed = Command::new("sh").args(["-c", &kill]).status().unwrap();

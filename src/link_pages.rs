@@ -17,13 +17,16 @@ use crate::{
         self,
         links::{self, Found, Way},
     },
+    client::Client,
     hash,
     i18n::{self, Lang},
     icons,
+    limit::Taken,
     log::spawn,
     mail::{IN_THE_BACKGROUND, Letter},
     pages::{
-        Frame, HEAD_SCRIPT, Visitor, failed, internal, render, signed_in, unavailable, user_agent,
+        Frame, HEAD_SCRIPT, Visitor, failed, internal, render, retry_after, signed_in, unavailable,
+        user_agent,
     },
     session::Session,
     session_api::address,
@@ -290,6 +293,7 @@ pub struct Forgotten {
 pub async fn forgot(
     State(app): State<App>,
     mut visitor: Visitor,
+    client: Client,
     form: Result<Form<Forgotten>, FormRejection>,
 ) -> Response {
     let sent = match form {
@@ -301,9 +305,10 @@ pub async fn forgot(
         return show_forgot(&app, &visitor, StatusCode::OK, "", None);
     }
     let name = sent.login.trim().to_lowercase();
-    if !app.limiter.take_link(&name) {
+    if let Taken::No { wait, .. } = app.limiter.take_link(&name, client) {
         let status = StatusCode::TOO_MANY_REQUESTS;
-        return show_forgot(&app, &visitor, status, &sent.login, Some("links"));
+        let page = show_forgot(&app, &visitor, status, &sent.login, Some("links"));
+        return retry_after(page, wait);
     }
     // PostgreSQL refuses this one character, which no account has.
     let name = name.replace('\0', "?");

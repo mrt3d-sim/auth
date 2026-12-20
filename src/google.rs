@@ -33,10 +33,12 @@ const LARGEST: u64 = 64 * 1024;
 const MAX_AGE: Duration = Duration::from_secs(60 * 60);
 /// How long a person may stay at Google.
 pub const FLOW_LIFE: Duration = Duration::from_secs(10 * 60);
-/// Sign-ins that came back within `FLOW_LIFE`; far more than people make, and about 10 MB.
-const MANY_FLOWS: usize = 100_000;
+/// Sign-ins that came back and may still be in their ten minutes. More than `limit.rs` lets leave for Google in twice that
+/// time, so nobody can fill it.
+const MANY_FLOWS: usize = 2_000;
 
-/// At most this many requests wait for Google at the same time.
+/// At most this many requests wait for Google at the same time. Enough: each needs a flow of this service, one client gets
+/// few of them (`limit.rs`), and Google answers in a fraction of a second.
 static AWAY: Semaphore = Semaphore::const_new(4);
 
 /// The client that the owner made in the Google console. Not `Debug`: it holds the key.

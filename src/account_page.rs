@@ -20,8 +20,8 @@ use crate::{
     link_pages::problem_of,
     mail::jakarta,
     pages::{
-        Frame, HEAD_SCRIPT, Visitor, device, failed, internal, render, signed_in, throttled,
-        unavailable, user_agent,
+        Frame, HEAD_SCRIPT, Visitor, device, failed, internal, render, retry_after, signed_in,
+        throttled, unavailable, user_agent,
     },
     session::{self, Listed, Which, sha256},
     session_api::{Visit, address, start_page},
@@ -258,18 +258,19 @@ pub async fn prove(
     let sent_device = cookies::read(headers, cookies::device_name(&app.config));
     let known_device = Some(sha256(&device(hash))) == sent_device.map(sha256);
     let user = actor.person.id.to_string();
-    if let Taken::No { first } = app.limiter.take(login, known_device) {
+    if let Taken::No { first, wait } = app.limiter.take(login, known_device, None) {
         tracing::warn!(user, outcome = "limit", "change of a way in refused");
         if first && app.answer(throttled(app, Some(&user))).await.is_none() {
             return Err(unavailable(app, visitor));
         }
-        return refuse(StatusCode::TOO_MANY_REQUESTS, "limit").await;
+        let refused = refuse(StatusCode::TOO_MANY_REQUESTS, "limit").await;
+        return refused.map_err(|page| retry_after(page, wait));
     }
     if !hash::verify(current, stored.clone()).await {
         tracing::warn!(user, outcome = "credentials", "change of a way in refused");
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, "current").await;
     }
-    app.limiter.give_back(login, known_device);
+    app.limiter.give_back(login, known_device, None);
     Ok(stored)
 }
 

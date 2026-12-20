@@ -1,12 +1,13 @@
 //! The pages, rendered from `templates/`. Every action is a form or a link, so they work without JavaScript.
 
-use std::convert::Infallible;
+use std::{convert::Infallible, time::Duration};
 
 use askama::Template;
 use axum::{
     Form,
-    extract::{FromRequestParts, State, rejection::FormRejection},
+    extract::{FromRequestParts, Request, State, rejection::FormRejection},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, request::Parts},
+    middleware::Next,
     response::{Html, IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
@@ -17,10 +18,12 @@ use uuid::Uuid;
 use crate::{
     App,
     accounts::{self, Person},
-    audit, cookies, hash,
+    audit,
+    client::Client,
+    cookies, hash,
     i18n::{self, Lang},
     icons,
-    limit::Taken,
+    limit::{Step, Taken},
     return_to,
     session::{self, Session, hex, sha256},
     session_api::{Visit, address, claims, start_page, with_session},
@@ -311,6 +314,7 @@ pub fn signed_in(
 pub async fn sign_in(
     State(app): State<App>,
     mut visitor: Visitor,
+    client: Client,
     headers: HeaderMap,
     form: Result<Form<Credentials>, FormRejection>,
 ) -> Response {
@@ -347,13 +351,14 @@ pub async fn sign_in(
     // Compared as hashes, so that the time it takes tells nothing about the right value.
     let known_device =
         right_device.is_some() && right_device.as_deref().map(sha256) == sent_device.map(sha256);
-    if let Taken::No { first } = app.limiter.take(&login, known_device) {
+    if let Taken::No { first, wait } = app.limiter.take(&login, known_device, Some(client)) {
         tracing::warn!(user = log_user, outcome = "limit", "sign-in refused");
         if first && app.answer(throttled(&app, log_user)).await.is_none() {
             return unavailable(&app, &visitor);
         }
         let status = StatusCode::TOO_MANY_REQUESTS;
-        return show_sign_in(&app, &visitor, status, &sent.login, Some("limit"));
+        let page = show_sign_in(&app, &visitor, status, &sent.login, Some("limit"));
+        return retry_after(page, wait);
     }
 
     let stored = account.and_then(|account| account.credential_hash);
@@ -376,7 +381,7 @@ pub async fn sign_in(
         Some(None) => return wrong(),
         None => return unavailable(&app, &visitor),
     };
-    app.limiter.give_back(&login, known_device);
+    app.limiter.give_back(&login, known_device, Some(client));
     tracing::info!(user = log_user, outcome = "signed_in", "signed in");
     signed_in(&app, &visitor, &session, Some(&stored), None)
 }
@@ -435,6 +440,33 @@ pub fn failed(app: &App, visitor: &Visitor, status: StatusCode, name: &str) -> R
         status: status.as_u16(),
         sign_in: address("/sign-in", &[("return_to", visitor.return_to())]),
     })
+}
+
+/// Tells a program what the page tells a person.
+pub fn retry_after(mut response: Response, wait: Duration) -> Response {
+    let seconds = wait.as_secs_f64().ceil() as u64;
+    let headers = response.headers_mut();
+    headers.insert(header::RETRY_AFTER, seconds.into());
+    response
+}
+
+/// Middleware for a route with an allowance for each client.
+pub async fn limited(
+    step: Step,
+    State(app): State<App>,
+    client: Client,
+    visitor: Visitor,
+    request: Request,
+    next: Next,
+) -> Response {
+    match app.limiter.take_step(step, client) {
+        Taken::Yes => next.run(request).await,
+        Taken::No { wait, .. } => {
+            tracing::warn!(?step, outcome = "limit", "a request was refused");
+            let status = StatusCode::TOO_MANY_REQUESTS;
+            retry_after(failed(&app, &visitor, status, "limit"), wait)
+        }
+    }
 }
 
 pub async fn not_found(State(app): State<App>, visitor: Visitor) -> Response {

@@ -113,6 +113,8 @@
   "error.origin.body": "This form did not come from a page of an MRT3D Sim app. Open the sign-in page and try again.",
   "error.bad_form.title": "The form could not be read",
   "error.bad_form.body": "A field is missing or too long. Open the sign-in page and try again.",
+  "error.limit.title": "Too many requests",
+  "error.limit.body": "Too many requests in a short time. Wait a minute and try again.",
   "error.link_used.title": "This link has been used",
   "error.link_used.body": "The link works only once. Sign in with the password that was chosen, or ask an owner for a new link.",
   "error.link_expired.title": "This link has expired",

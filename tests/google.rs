@@ -255,6 +255,8 @@ async fn an_answer_that_is_not_right_signs_nobody_in() {
         assert!(lines.contains(why), "{why}: {lines}");
     }
 
+    // One address comes back at most twenty times.
+    browser.peer.set_ip([192, 0, 2, 2].into());
     // The provider refuses the code, or sends none.
     let to = press(&mut browser, &[("intent", "sign_in")]).await;
     let state = asked(&to)["state"].clone();

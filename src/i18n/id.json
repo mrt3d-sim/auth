@@ -113,6 +113,8 @@
   "error.origin.body": "Formulir ini tidak dikirim dari halaman aplikasi MRT3D Sim. Buka halaman masuk, lalu coba lagi.",
   "error.bad_form.title": "Formulir tidak terbaca",
   "error.bad_form.body": "Ada isian yang hilang atau terlalu panjang. Buka halaman masuk, lalu coba lagi.",
+  "error.limit.title": "Terlalu banyak permintaan",
+  "error.limit.body": "Terlalu banyak permintaan dalam waktu singkat. Tunggu satu menit, lalu coba lagi.",
   "error.link_used.title": "Tautan sudah dipakai",
   "error.link_used.body": "Tautan ini hanya bekerja satu kali. Masuklah dengan kata sandi yang sudah dipilih, atau minta tautan baru kepada pemilik (owner).",
   "error.link_expired.title": "Tautan sudah kedaluwarsa",

@@ -23,7 +23,7 @@ use crate::{
     google::Google,
     google_pages::{self, CALLBACK},
     keys::Keys,
-    limit::Limiter,
+    limit::{Limiter, Step},
     link_pages::{
         INVITATION, SETUP, accept, forgot, forgot_page, invitation_page, set_up, setup_page,
     },
@@ -127,10 +127,22 @@ pub fn router(app: App) -> Router {
             app.clone(),
             session_api::allow_apps,
         ));
+    // Around the whole route, so that a refused request costs nothing else.
+    let limited = |step| {
+        middleware::from_fn_with_state(app.clone(), move |state, client, visitor, request, next| {
+            pages::limited(step, state, client, visitor, request, next)
+        })
+    };
     let with_google = app.google.clone().map_or_else(Router::new, |google| {
         Router::new()
-            .route("/google/start", post(google_pages::start))
-            .route(CALLBACK, get(google_pages::callback))
+            .route(
+                "/google/start",
+                post(google_pages::start).layer(limited(Step::ToGoogle)),
+            )
+            .route(
+                CALLBACK,
+                get(google_pages::callback).layer(limited(Step::FromGoogle)),
+            )
             .route("/account/google/unlink", post(google_pages::unlink))
             .layer(Extension(google))
     });
@@ -142,8 +154,14 @@ pub fn router(app: App) -> Router {
         .route("/assets/{name}", get(assets::asset))
         .route("/sign-in", get(pages::sign_in_page).post(pages::sign_in))
         .route("/signed-out", get(pages::signed_out))
-        .route(INVITATION, get(invitation_page).post(accept))
-        .route(SETUP, get(setup_page).post(set_up))
+        .route(
+            INVITATION,
+            get(invitation_page).post(accept).layer(limited(Step::Link)),
+        )
+        .route(
+            SETUP,
+            get(setup_page).post(set_up).layer(limited(Step::Link)),
+        )
         .route("/forgot", get(forgot_page).post(forgot))
         .route("/account", get(account_page::page))
         .route("/account/name", post(account_page::rename))

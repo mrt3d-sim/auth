@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     io::Write,
-    net::TcpListener,
+    net::{SocketAddr, TcpListener},
     path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
@@ -22,6 +22,7 @@ use auth::{
 use axum::{
     Router,
     body::{Body, to_bytes},
+    extract::ConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 use serde_json::Value;
@@ -233,6 +234,8 @@ pub struct Browser {
     pub cookies: BTreeMap<String, (String, String)>,
     /// Of every POST.
     pub origin: Option<String>,
+    /// Where the connection comes from.
+    pub peer: SocketAddr,
 }
 
 impl Browser {
@@ -241,6 +244,7 @@ impl Browser {
             app: app.clone(),
             cookies: BTreeMap::new(),
             origin: Some(ORIGIN.into()),
+            peer: ([192, 0, 2, 1], 50_000).into(),
         }
     }
 
@@ -255,7 +259,8 @@ impl Browser {
         headers: &[(&str, &str)],
         body: String,
     ) -> Answer {
-        let mut request = Request::builder().method(&method).uri(path);
+        let peer = ConnectInfo(self.peer);
+        let mut request = Request::builder().method(&method).uri(path).extension(peer);
         let sent: Vec<_> = self
             .cookies
             .iter()
