@@ -28,14 +28,24 @@ tokio::task_local! {
     static REQUEST_ID: String;
 }
 
-/// Middleware: keeps a valid `X-Request-ID` or makes one, logs with it and returns it.
-pub async fn request_id(request: Request, next: Next) -> Response {
+/// Middleware for browsers: a new id, whatever the request says, because the audit log keeps it.
+pub async fn own_request_id(request: Request, next: Next) -> Response {
+    with_id(new_request_id(), request, next).await
+}
+
+/// Middleware for `cms`: keeps a valid `X-Request-ID` or makes one.
+pub async fn given_request_id(request: Request, next: Next) -> Response {
     let id = request
         .headers()
         .get(X_REQUEST_ID)
         .and_then(|v| v.to_str().ok())
         .filter(|v| is_request_id(v))
         .map_or_else(new_request_id, str::to_owned);
+    with_id(id, request, next).await
+}
+
+/// Logs with the id and returns it.
+async fn with_id(id: String, request: Request, next: Next) -> Response {
     let header = HeaderValue::from_str(&id).expect("a request id is plain ASCII");
     let mut response = REQUEST_ID.scope(id, next.run(request)).await;
     response.headers_mut().insert(X_REQUEST_ID, header);

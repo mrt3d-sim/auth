@@ -74,7 +74,7 @@ impl App {
     }
 }
 
-/// The gRPC interface. The same kind of router as for HTTP, so it gets the request id in the same way.
+/// The gRPC interface. The same kind of router as for HTTP.
 pub fn grpc(app: App) -> Router {
     // No message of the contract comes near this.
     const LARGEST: usize = 64 * 1024;
@@ -90,7 +90,7 @@ pub fn grpc(app: App) -> Router {
         .add_service(service!(AuditServiceServer))
         .into_axum_router()
         .layer(middleware::from_fn(grpc_in_time))
-        .layer(middleware::from_fn(log::request_id))
+        .layer(middleware::from_fn(log::given_request_id))
 }
 
 /// Middleware: no call waits longer for the database than a page does.
@@ -144,7 +144,7 @@ pub fn router(app: App) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), known_origin))
         .layer(middleware::from_fn(safe_headers))
         .with_state(app)
-        .layer(middleware::from_fn(log::request_id))
+        .layer(middleware::from_fn(log::own_request_id))
 }
 
 /// Middleware: a request that can change something must come from a page of this service or of an app.

@@ -183,8 +183,8 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | RabbitMQ not there | Nothing waits for it. One warning, a new try every 5 s, and the events until then are lost |
 | SIGTERM or SIGINT | Finishes open requests for up to 5 s, then exits with code 0 |
 
-Logs are one JSON object per line on stdout with `ts`, `level`, `service` and `msg`. Every response has an `X-Request-ID`, taken from the
-request when it is valid; log lines and audit rows of that request carry it.
+Logs are one JSON object per line on stdout with `ts`, `level`, `service` and `msg`. Every response has an `X-Request-ID` that `auth`
+makes itself; over gRPC it keeps the one of `cms`. Log lines and audit rows of that request carry it.
 
 The contract lives in the private companion repo `platform` (members only) and is authoritative.
 

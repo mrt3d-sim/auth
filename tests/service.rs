@@ -67,14 +67,15 @@ async fn log_lines_have_the_shared_fields_and_the_request_id() {
     assert_eq!(line["err"], "cause");
 
     let mut browser = Browser::new(&router(&unreachable_pool()));
-    for (sent, kept) in [("web-42_a.B", true), ("two words", false), ("", false)] {
+    // The audit log keeps the id, so a browser does not choose it.
+    for sent in ["web-42_a.B", "two words", ""] {
         let headers = [("x-request-id", sent)];
         let answer = browser
             .send(axum::http::Method::GET, "/readyz", &headers, String::new())
             .await;
         assert_eq!(answer.status, 503);
         let id = answer.header("x-request-id");
-        assert_eq!(sent == id, kept, "{sent:?} became {id}");
+        assert!(id.len() == 16 && id != sent, "{sent:?} became {id}");
         let lines = log.take();
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0]["level"], "ERROR");
