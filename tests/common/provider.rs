@@ -78,13 +78,17 @@ impl Provider {
     }
 
     pub fn app(&self, pool: &PgPool, more: &[(&str, &str)]) -> App {
+        super::app(pool, &self.settings(more))
+    }
+
+    pub fn settings<'a>(&'a self, more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
         let mut variables = vec![
             ("AUTH_GOOGLE_CLIENT_ID", CLIENT),
             ("AUTH_GOOGLE_CLIENT_KEY", KEY),
             ("AUTH_GOOGLE_ISSUER", &self.0.issuer),
         ];
         variables.extend(more);
-        super::app(pool, &variables)
+        variables
     }
 
     pub fn issuer(&self) -> &str {

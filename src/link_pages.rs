@@ -17,9 +17,9 @@ use crate::{
         self,
         links::{self, Found, Way},
     },
-    answer, hash,
+    hash,
     i18n::{self, Lang},
-    icons, judged,
+    icons,
     log::spawn,
     mail::{IN_THE_BACKGROUND, Letter},
     pages::{
@@ -97,7 +97,7 @@ async fn find(app: &App, kind: &str, code: &str) -> Option<Option<Found>> {
             _ => links::setup_by_code(&mut db, code).await,
         }
     };
-    answer(look).await
+    app.answer(look).await
 }
 
 /// The link, or the page that says why there is none.
@@ -213,9 +213,10 @@ async fn use_link(
     let used: Option<Result<Option<Session>, Reason>> = match kind {
         "invitation" => {
             let name = &sent.display_name;
-            judged(links::accept(&app.pool, code, name, way, agent)).await
+            app.judged(links::accept(&app.pool, code, name, way, agent))
+                .await
         }
-        _ => judged(links::set_up(&app, code, way, agent)).await,
+        _ => app.judged(links::set_up(&app, code, way, agent)).await,
     };
     let route = if kind == "invitation" {
         INVITATION
@@ -306,13 +307,14 @@ pub async fn forgot(
     }
     // PostgreSQL refuses this one character, which no account has.
     let name = name.replace('\0', "?");
-    let Some(account) = answer(links::address_of(&app.pool, &name)).await else {
+    let Some(account) = app.answer(links::address_of(&app.pool, &name)).await else {
         return unavailable(&app, &visitor);
     };
     if let Some((user, login, email)) = account {
         let app = app.clone();
         spawn(async move {
-            let Some(Some(link)) = answer(links::forgotten(&app.pool, user, &email)).await else {
+            let Some(Some(link)) = app.answer(links::forgotten(&app.pool, user, &email)).await
+            else {
                 return;
             };
             let letter = Letter {

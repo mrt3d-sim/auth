@@ -67,11 +67,14 @@ pub struct App {
     pub events: Events,
     /// `None`: there is no button, and the routes do not exist.
     pub google: Option<Arc<Google>>,
+    /// How many times longer than usual to wait for the database and other servers. 1, and more in tests, which a busy
+    /// computer must not fail.
+    pub patience: u32,
 }
 
 impl App {
-    pub fn new(pool: PgPool, mut config: Config, keys: Keys) -> Self {
-        let events = Events::start(config.amqp.take());
+    pub fn new(pool: PgPool, mut config: Config, keys: Keys, patience: u32) -> Self {
+        let events = Events::start(config.amqp.take(), patience);
         let callback = config.page(CALLBACK);
         let google = config.google.take();
         Self {
@@ -80,7 +83,8 @@ impl App {
             keys: Arc::new(keys),
             limiter: Arc::new(Limiter::default()),
             events,
-            google: google.map(|client| Arc::new(Google::new(client, callback))),
+            google: google.map(|client| Arc::new(Google::new(client, callback, patience))),
+            patience,
         }
     }
 }
@@ -100,13 +104,13 @@ pub fn grpc(app: App) -> Router {
         .add_service(service!(InvitationServiceServer))
         .add_service(service!(AuditServiceServer))
         .into_axum_router()
-        .layer(middleware::from_fn(grpc_in_time))
+        .layer(middleware::from_fn_with_state(app, grpc_in_time))
         .layer(middleware::from_fn(log::given_request_id))
 }
 
 /// Middleware: no call waits longer for the database than a page does.
-async fn grpc_in_time(request: Request, next: Next) -> Response {
-    timeout(ANSWER_TIMEOUT, next.run(request))
+async fn grpc_in_time(State(app): State<App>, request: Request, next: Next) -> Response {
+    timeout(ANSWER_TIMEOUT * app.patience, next.run(request))
         .await
         .unwrap_or_else(|_| {
             tracing::error!(error = "no answer in time", "a gRPC call was given up");
@@ -205,37 +209,45 @@ async fn healthz() -> Json<Value> {
 }
 
 async fn readyz(State(app): State<App>) -> (StatusCode, Json<Value>) {
-    let (code, status, postgres) = match answer(sqlx::query("SELECT 1").execute(&app.pool)).await {
-        Some(_) => (StatusCode::OK, "ready", "ok"),
-        None => (StatusCode::SERVICE_UNAVAILABLE, "not_ready", "fail"),
-    };
+    let (code, status, postgres) =
+        match app.answer(sqlx::query("SELECT 1").execute(&app.pool)).await {
+            Some(_) => (StatusCode::OK, "ready", "ok"),
+            None => (StatusCode::SERVICE_UNAVAILABLE, "not_ready", "fail"),
+        };
     (
         code,
         Json(json!({ "status": status, "checks": { "postgres": postgres } })),
     )
 }
 
-/// The result of a query, or `None` (the cause is logged) when the database fails or is too slow.
-pub async fn answer<T>(query: impl Future<Output = Result<T, sqlx::Error>>) -> Option<T> {
-    let error = match timeout(ANSWER_TIMEOUT, query).await {
-        Ok(Ok(value)) => return Some(value),
-        Ok(Err(error)) => error.to_string(),
-        Err(_) => format!("no answer within {ANSWER_TIMEOUT:?}"),
-    };
-    tracing::error!(error, "the database does not answer");
-    None
-}
+impl App {
+    /// The result of a query, or `None` (the cause is logged) when the database fails or is too slow.
+    pub async fn answer<T>(
+        &self,
+        query: impl Future<Output = Result<T, sqlx::Error>>,
+    ) -> Option<T> {
+        let limit = ANSWER_TIMEOUT * self.patience;
+        let error = match timeout(limit, query).await {
+            Ok(Ok(value)) => return Some(value),
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => format!("no answer within {limit:?}"),
+        };
+        tracing::error!(error, "the database does not answer");
+        None
+    }
 
-/// The same for work that a rule may refuse.
-pub async fn judged<T>(
-    work: impl Future<Output = Result<T, Refusal>>,
-) -> Option<Result<T, Reason>> {
-    answer(async {
-        match work.await {
-            Ok(value) => Ok(Ok(value)),
-            Err(Refusal::Rule(reason)) => Ok(Err(reason)),
-            Err(Refusal::Database(error)) => Err(error),
-        }
-    })
-    .await
+    /// The same for work that a rule may refuse.
+    pub async fn judged<T>(
+        &self,
+        work: impl Future<Output = Result<T, Refusal>>,
+    ) -> Option<Result<T, Reason>> {
+        self.answer(async {
+            match work.await {
+                Ok(value) => Ok(Ok(value)),
+                Err(Refusal::Rule(reason)) => Ok(Err(reason)),
+                Err(Refusal::Database(error)) => Err(error),
+            }
+        })
+        .await
+    }
 }

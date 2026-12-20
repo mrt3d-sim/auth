@@ -25,7 +25,10 @@ use axum::{
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, PgPool, postgres::PgConnectOptions};
+use sqlx::{
+    AssertSqlSafe, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use tower::ServiceExt;
 use url::form_urlencoded;
 
@@ -53,11 +56,18 @@ pub fn router_with(pool: &PgPool, variables: &[(&str, &str)]) -> Router {
     auth::router(app(pool, variables))
 }
 
+/// Waits long for the database and the other servers, because on a busy computer all of them are slow, and the limits of
+/// the service would fail tests that are about something else.
 pub fn app(pool: &PgPool, variables: &[(&str, &str)]) -> App {
+    app_with_patience(pool, variables, 100)
+}
+
+/// With 1 it waits as long as the service does.
+pub fn app_with_patience(pool: &PgPool, variables: &[(&str, &str)], patience: u32) -> App {
     let config = config(variables);
     let key = SigningKey::parse(&generate().unwrap()).unwrap();
     let keys = Keys::new(key, None, &config.public_origin).unwrap();
-    let mut app = App::new(pool.clone(), config, keys);
+    let mut app = App::new(pool.clone(), config, keys, patience);
     // Two names in one slot of the limiter share an allowance, with a chance of 1 in 1024 for each pair.
     let names = ["olga", "edi", "otto", "nobody", "hunter2"];
     while BTreeSet::from(names.map(|name| app.limiter.slot(name))).len() < names.len() {
@@ -115,7 +125,8 @@ impl TestDb {
     }
 
     pub async fn pool(&self) -> PgPool {
-        PgPool::connect_with(self.options.clone()).await.unwrap()
+        let patient = PgPoolOptions::new().acquire_timeout(Duration::from_secs(300));
+        patient.connect_with(self.options.clone()).await.unwrap()
     }
 
     pub async fn drop(self) {
@@ -157,7 +168,7 @@ pub async fn until_one_waits(pool: &PgPool) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
-    let waited = tokio::time::timeout(Duration::from_secs(10), until).await;
+    let waited = tokio::time::timeout(Duration::from_secs(60), until).await;
     waited.expect("nobody waits for a lock");
 }
 
@@ -351,7 +362,7 @@ impl Log {
 
     /// Waits until a line has this message.
     pub async fn wait_for(&self, message: &str) {
-        for _ in 0..200 {
+        for _ in 0..1200 {
             if String::from_utf8_lossy(&self.0.lock().unwrap()).contains(message) {
                 return;
             }

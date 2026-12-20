@@ -26,7 +26,7 @@ use crate::{
     },
     cookies,
     google::{Flow, Google, Intent, Proof},
-    judged, link_pages,
+    link_pages,
     pages::{Visitor, failed, internal, signed_in, unavailable, user_agent},
     session::Session,
     session_api::{Visit, address},
@@ -203,13 +203,14 @@ async fn finish(
     let way = Way::Google(&identity);
     // `None` inside: there is no such account, or the link is not open any more.
     let used: Option<Result<Option<Session>, Reason>> = match &flow.intent {
-        Intent::SignIn => judged(linked::sign_in(pool, sub, agent)).await,
+        Intent::SignIn => app.judged(linked::sign_in(pool, sub, agent)).await,
         Intent::Link(proof) => return link(app, &visitor, headers, *proof, sub).await,
         Intent::Invitation { code, display_name } => {
             let name = display_name.trim();
-            judged(links::accept(pool, code, name, way, agent)).await
+            app.judged(links::accept(pool, code, name, way, agent))
+                .await
         }
-        Intent::Setup { code } => judged(links::set_up(app, code, way, agent)).await,
+        Intent::Setup { code } => app.judged(links::set_up(app, code, way, agent)).await,
     };
     match (used, &flow.intent) {
         (None, _) => unavailable(app, &visitor),
@@ -256,7 +257,7 @@ async fn link(
     if !same {
         return expired(app, visitor);
     }
-    match judged(linked::link(app, proof, sub)).await {
+    match app.judged(linked::link(app, proof, sub)).await {
         None => unavailable(app, visitor),
         Some(Ok(())) => renewed(app, visitor, "google_linked"),
         Some(Err(Reason::Google(problem))) => back(&intent, visitor, problem),
@@ -294,7 +295,7 @@ pub async fn unlink(
     }
     let (session, user) = (actor.session, actor.person.id);
     let intent = Intent::Link(Proof { session, user });
-    match judged(linked::unlink(&app, session)).await {
+    match app.judged(linked::unlink(&app, session)).await {
         None => unavailable(&app, &visitor),
         Some(Ok(())) => renewed(&app, &visitor, "google_unlinked"),
         Some(Err(Reason::Google(problem))) => back(&intent, &visitor, problem),

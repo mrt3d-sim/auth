@@ -16,7 +16,7 @@ use crate::{
     App,
     access::Actor,
     accounts::Person,
-    answer, cookies,
+    cookies,
     keys::Claims,
     pages::{self, Visitor},
     return_to,
@@ -52,7 +52,9 @@ impl Visit {
                 Self::SignedOut
             });
         };
-        let person = answer(session::person_of(&app.pool, claims.sid)).await?;
+        let person = app
+            .answer(session::person_of(&app.pool, claims.sid))
+            .await?;
         Some(match person {
             None => Self::SignedOut,
             Some(person) if person.security_version != claims.ver => Self::Renewable,
@@ -170,7 +172,7 @@ pub fn with_session(app: &App, session: &Session, mut response: Response) -> Opt
 /// `None`: the database does not answer.
 async fn exchange(app: &App, headers: &HeaderMap) -> Option<Refreshed> {
     match cookies::read(headers, cookies::refresh_name(&app.config)) {
-        Some(token) => answer(session::refresh(app, token)).await,
+        Some(token) => app.answer(session::refresh(app, token)).await,
         None => Some(Refreshed::Ended),
     }
 }
@@ -244,7 +246,7 @@ pub async fn sign_out(
     let session = claims(&app, &headers).map(|claims| claims.sid);
     let refresh = cookies::read(&headers, cookies::refresh_name(&app.config));
     let ended = session::end(&app.pool, session, refresh);
-    if answer(ended).await.is_none() {
+    if app.answer(ended).await.is_none() {
         return pages::unavailable(&app, &visitor);
     }
     let parameters = [("return_to", return_to.as_ref().map(Url::as_str))];

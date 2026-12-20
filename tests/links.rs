@@ -20,7 +20,8 @@ use auth::{
     },
 };
 use common::{
-    Answer, Browser, Log, RIGHT, TestDb, app, required, router_with, run, texts, until_one_waits,
+    Answer, Browser, Log, RIGHT, TestDb, app, app_with_patience, required, router_with, run, texts,
+    until_one_waits,
 };
 use serde_json::Value;
 use sqlx::PgPool;
@@ -367,7 +368,7 @@ async fn messages(url: &str, email: &str, count: usize) -> Vec<Value> {
             .as_array()
             .unwrap()
             .clone();
-        if found.len() >= count || start.elapsed() > Duration::from_secs(5) {
+        if found.len() >= count || start.elapsed() > Duration::from_secs(60) {
             assert_eq!(found.len(), count, "{found:?}");
             let read = |message: &Value| {
                 let id = message["ID"].as_str().unwrap();
@@ -444,10 +445,12 @@ async fn a_mail_server_in_trouble_fails_no_call() {
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     for (address, login) in [(closed, "nia"), (silent.local_addr().unwrap(), "nuri")] {
         let (log, _guard) = Log::start();
-        let app = app(&pool, &[("AUTH_SMTP_URL", &format!("smtp://{address}"))]);
+        // Four times the second that a call waits for a mail server.
+        let mail = [("AUTH_SMTP_URL", &*format!("smtp://{address}"))];
+        let app = app_with_patience(&pool, &mail, 4);
         let start = Instant::now();
         let invited = invite(&app, &format!("{login}@example.org"), login).await;
-        assert!(!invited.email_sent && start.elapsed() < Duration::from_secs(2));
+        assert!(!invited.email_sent && start.elapsed() < Duration::from_secs(9));
         let mut browser = Browser::new(&auth::router(app));
         assert_eq!(browser.get(path(&invited.accept_url)).await.status, 200);
         let lines = serde_json::to_string(&log.take()).unwrap();

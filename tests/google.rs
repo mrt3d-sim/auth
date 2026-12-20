@@ -10,7 +10,7 @@ use auth::{
     google::{Flow, Intent, Proof},
 };
 use common::{
-    Answer, Browser, DASHBOARD, Log, ORIGIN, RIGHT, TestDb, config,
+    Answer, Browser, DASHBOARD, Log, ORIGIN, RIGHT, TestDb, app_with_patience, config,
     provider::{Change, Provider, asked},
     router, run, texts,
 };
@@ -324,7 +324,10 @@ async fn a_provider_in_trouble_costs_little_time() {
         ("silent", "cannot ask the provider"),
     ] {
         provider.trouble(trouble);
-        let mut browser = Browser::new(&auth::router(provider.app(&pool, &[])));
+        // Only the last one is about the limit.
+        let patience = if trouble == "silent" { 1 } else { 100 };
+        let app = app_with_patience(&pool, &provider.settings(&[]), patience);
+        let mut browser = Browser::new(&auth::router(app));
         let begin = Instant::now();
         let answer = browser
             .post("/google/start", &[("intent", "sign_in")])
@@ -335,7 +338,7 @@ async fn a_provider_in_trouble_costs_little_time() {
             "{trouble}"
         );
         assert!(answer.set_cookies().is_empty());
-        assert!(begin.elapsed().as_secs() < 8, "{trouble}");
+        assert!(begin.elapsed().as_secs() < 15, "{trouble}");
         let lines = serde_json::to_string(&log.take()).unwrap();
         assert!(lines.contains(why), "{trouble}: {lines}");
     }

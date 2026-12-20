@@ -141,6 +141,7 @@ pub struct Google {
     /// Signs the flow cookie. Made at the start of the service: a restart ends the sign-ins that are under way.
     flow_key: Vec<u8>,
     used: Mutex<HashMap<String, Instant>>,
+    one_page: Duration,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -159,9 +160,9 @@ pub fn is_safe(url: &Url) -> bool {
 }
 
 impl Google {
-    pub fn new(client: Client, redirect: String) -> Self {
+    pub fn new(client: Client, redirect: String, patience: u32) -> Self {
         let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(ONE_REQUEST))
+            .timeout_global(Some(ONE_REQUEST * patience))
             .https_only(client.issuer.starts_with("https://"))
             .http_status_as_error(false)
             .max_redirects(0)
@@ -175,6 +176,7 @@ impl Google {
                 .map(Uuid::into_bytes)
                 .concat(),
             used: Mutex::default(),
+            one_page: ONE_PAGE * patience,
         }
     }
 
@@ -268,8 +270,8 @@ impl Google {
             });
             work.await.map_err(|error| error.to_string())?
         };
-        let late = |_| format!("no answer within {ONE_PAGE:?}");
-        timeout(ONE_PAGE, run).await.map_err(late)?
+        let late = |_| format!("no answer within {:?}", self.one_page);
+        timeout(self.one_page, run).await.map_err(late)?
     }
 
     fn known(&self) -> Option<Arc<Provider>> {
@@ -387,7 +389,7 @@ mod tests {
             key: "key".into(),
             issuer: "http://localhost:1".into(),
         };
-        Google::new(client, "http://localhost:8083/google/callback".into())
+        Google::new(client, "http://localhost:8083/google/callback".into(), 1)
     }
 
     #[test]

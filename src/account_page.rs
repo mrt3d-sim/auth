@@ -13,9 +13,9 @@ use crate::{
     App,
     access::{self, Actor, Reason},
     accounts::{self, users},
-    answer, cookies, hash,
+    cookies, hash,
     i18n::{self, Lang},
-    icons, judged,
+    icons,
     limit::Taken,
     link_pages::problem_of,
     mail::jakarta,
@@ -126,7 +126,7 @@ async fn show(
         let fresh = session::fresh_from_google(&mut *db, actor.session).await?;
         Ok((user, session::list(&mut *db, id).await?, fresh))
     };
-    let Some(Ok((user, sessions, fresh))) = judged(read).await else {
+    let Some(Ok((user, sessions, fresh))) = app.judged(read).await else {
         return unavailable(app, visitor);
     };
     let start = start_page(app, &actor.person).as_str();
@@ -202,7 +202,7 @@ pub async fn rename(
         users::update(&mut change, &id, &name, None).await?;
         change.commit().await
     };
-    match judged(rename).await {
+    match app.judged(rename).await {
         // The token has the name, too.
         Some(Ok(())) => renewed(&app, &visitor, "name"),
         Some(Err(Reason::InvalidDisplayName)) => {
@@ -240,11 +240,14 @@ pub async fn prove(
         async |status, problem| Err(show(app, visitor, actor, status, None, Some(problem)).await);
     let stored = sqlx::query_scalar("SELECT credential_hash FROM auth.users WHERE id = $1")
         .bind(actor.person.id);
-    let Some(stored): Option<Option<String>> = answer(stored.fetch_one(&app.pool)).await else {
+    let Some(stored): Option<Option<String>> = app.answer(stored.fetch_one(&app.pool)).await else {
         return Err(unavailable(app, visitor));
     };
     let Some(hash) = &stored else {
-        return match answer(session::fresh_from_google(&app.pool, actor.session)).await {
+        return match app
+            .answer(session::fresh_from_google(&app.pool, actor.session))
+            .await
+        {
             None => Err(unavailable(app, visitor)),
             Some(false) => refuse(StatusCode::UNPROCESSABLE_ENTITY, "google_again").await,
             Some(true) => Ok(None),
@@ -257,7 +260,7 @@ pub async fn prove(
     let user = actor.person.id.to_string();
     if let Taken::No { first } = app.limiter.take(login, known_device) {
         tracing::warn!(user, outcome = "limit", "change of a way in refused");
-        if first && answer(throttled(app, Some(&user))).await.is_none() {
+        if first && app.answer(throttled(app, Some(&user))).await.is_none() {
             return Err(unavailable(app, visitor));
         }
         return refuse(StatusCode::TOO_MANY_REQUESTS, "limit").await;
@@ -305,7 +308,7 @@ pub async fn change(
     let agent = user_agent(&headers);
     let changed =
         accounts::change_credentials(&app, actor.session, stored.as_deref(), &hash, agent);
-    match judged(changed).await {
+    match app.judged(changed).await {
         Some(Ok(Some(session))) => {
             let to = here(&visitor, &[("done", Some("credentials"))]);
             signed_in(&app, &visitor, &session, Some(&hash), Some(&to))
@@ -350,7 +353,7 @@ pub async fn change_email(
         users::set_own_email(&mut change, &sent.email).await?;
         change.commit().await
     };
-    let (status, problem) = match judged(change).await {
+    let (status, problem) = match app.judged(change).await {
         None => return unavailable(&app, &visitor),
         Some(Ok(())) => {
             return Redirect::to(&here(&visitor, &[("done", Some("email"))])).into_response();
@@ -388,7 +391,7 @@ pub async fn end_others(
         users::end_sessions(&mut change, actor.person.id, others).await?;
         change.commit().await
     };
-    match judged(end).await {
+    match app.judged(end).await {
         Some(Ok(())) => renewed(&app, &visitor, "sessions"),
         Some(Err(_)) => Redirect::to(&here(&visitor, &[])).into_response(),
         None => unavailable(&app, &visitor),

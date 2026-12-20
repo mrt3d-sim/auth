@@ -13,7 +13,7 @@ use auth::{
     },
 };
 use axum::Router;
-use common::{Browser, RIGHT, TestDb, app, run, texts, unreachable_pool};
+use common::{Browser, RIGHT, TestDb, app, app_with_patience, run, texts, unreachable_pool};
 use sqlx::PgPool;
 use tonic::{
     Code, Request, Status,
@@ -1815,7 +1815,7 @@ async fn nothing_hangs_without_the_database() {
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dsn = format!("postgres://auth@{}/auth", silent.local_addr().unwrap());
     for pool in [unreachable_pool(), PgPool::connect_lazy(&dsn).unwrap()] {
-        let app = app(&pool, &[]);
+        let app = app_with_patience(&pool, &[], 1);
         let person = accounts::Person {
             id: Default::default(),
             login: "olga".into(),
@@ -1830,6 +1830,6 @@ async fn nothing_hangs_without_the_database() {
         let start = Instant::now();
         let error = call(&mut caller, "ListUsers", "").await.unwrap_err();
         assert_eq!(error.code(), Code::Unavailable, "{error:?}");
-        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 }

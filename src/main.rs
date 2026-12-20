@@ -200,7 +200,7 @@ async fn serve(config: Result<Config, &'static str>) -> Outcome {
         // An error means that nobody can tell any more, so it is over too.
         let _ = stopped.wait_for(|stopped| *stopped).await;
     };
-    let app = App::new(pool, config, keys);
+    let app = App::new(pool, config, keys, 1);
     let grpc = axum::serve(grpc_listener, auth::grpc(app.clone()))
         .with_graceful_shutdown(told(stopped.clone()));
     let server =

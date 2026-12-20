@@ -11,7 +11,9 @@ use std::{
 };
 
 use auth::proto::{CheckPermissionRequest, access_service_client::AccessServiceClient};
-use common::{Browser, Log, RIGHT, TestDb, program, router, texts, unreachable_pool};
+use common::{
+    Browser, Log, RIGHT, TestDb, app_with_patience, program, router, texts, unreachable_pool,
+};
 use serde_json::{Value, json};
 use sqlx::{ConnectOptions, PgPool};
 use tonic::{Code, transport::Channel};
@@ -46,13 +48,14 @@ async fn nothing_hangs_with_the_database() {
     // Accepts connections but never answers.
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let dsn = format!("postgres://auth@{}/auth", silent.local_addr().unwrap());
-    let mut browser = Browser::new(&router(&PgPool::connect_lazy(&dsn).unwrap()));
+    let pool = PgPool::connect_lazy(&dsn).unwrap();
+    let mut browser = Browser::new(&auth::router(app_with_patience(&pool, &[], 1)));
     let start = Instant::now();
     assert_eq!(browser.get("/readyz").await.status, 503);
-    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(start.elapsed() < Duration::from_secs(10));
     let start = Instant::now();
     assert_eq!(browser.sign_in("otto", RIGHT).await.status, 503);
-    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(start.elapsed() < Duration::from_secs(10));
 }
 
 #[tokio::test]

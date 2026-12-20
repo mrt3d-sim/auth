@@ -381,7 +381,7 @@ async fn a_token_from_the_command_line_opens_a_short_session() {
     assert_eq!(claims.login, "otto");
     assert_eq!(claims.perms, ["sim.control"]);
     assert!((598..=600).contains(&(claims.exp - claims.iat)));
-    let app = auth::router(App::new(pool.clone(), common::config(&[]), keys));
+    let app = auth::router(App::new(pool.clone(), common::config(&[]), keys, 100));
     let mut browser = Browser::new(&app);
     let cookie = (token.trim().to_owned(), "/".to_owned());
     browser.cookies.insert("mrt3d_access".into(), cookie);

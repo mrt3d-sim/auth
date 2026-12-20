@@ -254,7 +254,7 @@ impl From<audit::Event> for AuditEvent {
 /// Whether the mail server took the link. After the commit, so a message never names a link that does not exist.
 async fn mailed(app: &App, to: Option<&str>, letter: &Letter<'_>) -> bool {
     match (&app.config.mailer, to) {
-        (Some(mailer), Some(to)) => mailer.send(to, letter, IN_A_CALL).await,
+        (Some(mailer), Some(to)) => mailer.send(to, letter, IN_A_CALL * app.patience).await,
         _ => false,
     }
 }

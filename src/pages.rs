@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::{
     App,
     accounts::{self, Person},
-    answer, audit, cookies, hash,
+    audit, cookies, hash,
     i18n::{self, Lang},
     icons,
     limit::Taken,
@@ -326,7 +326,7 @@ pub async fn sign_in(
             let find = sqlx::query_as(
                 "SELECT id, credential_hash FROM auth.users WHERE login = $1 AND status = 'active'",
             );
-            match answer(find.bind(login).fetch_optional(&app.pool)).await {
+            match app.answer(find.bind(login).fetch_optional(&app.pool)).await {
                 Some(account) => account,
                 None => return unavailable(&app, &visitor),
             }
@@ -349,7 +349,7 @@ pub async fn sign_in(
         right_device.is_some() && right_device.as_deref().map(sha256) == sent_device.map(sha256);
     if let Taken::No { first } = app.limiter.take(&login, known_device) {
         tracing::warn!(user = log_user, outcome = "limit", "sign-in refused");
-        if first && answer(throttled(&app, log_user)).await.is_none() {
+        if first && app.answer(throttled(&app, log_user)).await.is_none() {
             return unavailable(&app, &visitor);
         }
         let status = StatusCode::TOO_MANY_REQUESTS;
@@ -368,7 +368,10 @@ pub async fn sign_in(
     };
 
     let agent = user_agent(&headers);
-    let session = match answer(session::start(&app.pool, user, &stored, agent)).await {
+    let session = match app
+        .answer(session::start(&app.pool, user, &stored, agent))
+        .await
+    {
         Some(Some(session)) => session,
         Some(None) => return wrong(),
         None => return unavailable(&app, &visitor),

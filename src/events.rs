@@ -63,10 +63,10 @@ pub struct Events(Option<mpsc::Sender<(&'static str, Value)>>);
 
 impl Events {
     /// Needs a Tokio runtime when there is an address.
-    pub fn start(address: Option<AMQPUri>) -> Self {
+    pub fn start(address: Option<AMQPUri>, patience: u32) -> Self {
         Self(address.map(|address| {
             let (sender, waiting) = mpsc::channel(WAITING);
-            tokio::spawn(publish_all(address, waiting));
+            tokio::spawn(publish_all(address, waiting, PATIENCE * patience));
             sender
         }))
     }
@@ -103,7 +103,11 @@ pub fn address(text: &str) -> Option<AMQPUri> {
 /// Both stay together: the connection closes when it is dropped.
 type Link = (Connection, Channel);
 
-async fn publish_all(address: AMQPUri, mut waiting: mpsc::Receiver<(&'static str, Value)>) {
+async fn publish_all(
+    address: AMQPUri,
+    mut waiting: mpsc::Receiver<(&'static str, Value)>,
+    patience: Duration,
+) {
     let mut link: Option<Link> = None;
     let mut told = false;
     let mut lost = 0;
@@ -125,7 +129,7 @@ async fn publish_all(address: AMQPUri, mut waiting: mpsc::Receiver<(&'static str
         // At once when it was just lost, and else at every tick.
         if !up && (event.is_none() || link.is_some()) {
             // The address can hold credentials, and an error can quote it.
-            link = timeout(PATIENCE, connect(&address))
+            link = timeout(patience, connect(&address))
                 .await
                 .ok()
                 .and_then(Result::ok);
@@ -142,7 +146,7 @@ async fn publish_all(address: AMQPUri, mut waiting: mpsc::Receiver<(&'static str
         };
         let sent = match &link {
             Some((_, channel)) => {
-                let sent = timeout(PATIENCE, publish(channel, kind, &payload)).await;
+                let sent = timeout(patience, publish(channel, kind, &payload)).await;
                 sent.is_ok_and(|sent| sent.is_ok())
             }
             None => false,

@@ -100,7 +100,7 @@ impl Consumer {
     async fn take(&self, users: &[&str], count: usize) -> Vec<(String, Value)> {
         let mut found = Vec::new();
         let start = Instant::now();
-        while found.len() < count && start.elapsed() < Duration::from_secs(10) {
+        while found.len() < count && start.elapsed() < Duration::from_secs(60) {
             let options = BasicGetOptions { no_ack: true };
             let Some(message) = self
                 .channel
