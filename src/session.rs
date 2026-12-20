@@ -1,4 +1,4 @@
-//! Sessions and their refresh tokens: each token works once, and one that comes back late ends the session.
+//! Sessions and their refresh tokens: each token works once, and the session ends when two browsers use its tokens.
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -143,16 +143,21 @@ pub async fn refresh(app: &App, token: &str) -> Result<Refreshed, sqlx::Error> {
         user_id: Uuid,
         expires_at: OffsetDateTime,
         alive: bool,
-        reused: bool,
+        /// The token came back late, or the session went on without it: another browser has the newer one.
+        copied: bool,
     }
 
     let hash = sha256(token);
     let mut tx = app.pool.begin().await?;
-    // The lock makes two tabs wait for each other, and for a sign-out.
+    // The lock makes two tabs wait for each other, and for a sign-out. Tabs that refresh at once get a token each, and the
+    // browser keeps the one that arrives last, which can be the older one. So a token counts as newer only after 5 s.
     let found: Option<Found> = sqlx::query_as(concat!(
         "SELECT s.id, s.user_id, s.expires_at, ",
         alive!(),
-        " AS alive, coalesce(t.used_at < now() - interval '10 seconds', false) AS reused
+        " AS alive, coalesce(t.used_at < now() - interval '10 seconds', false) OR EXISTS (
+                SELECT FROM auth.refresh_tokens o
+                 WHERE o.session_id = s.id AND o.issued_at < now() - interval '10 seconds'
+                   AND o.issued_at > t.issued_at + interval '5 seconds') AS copied
            FROM auth.refresh_tokens t JOIN auth.sessions s ON s.id = t.session_id
           WHERE t.token_hash = $1 FOR UPDATE OF t, s"
     ))
@@ -166,7 +171,7 @@ pub async fn refresh(app: &App, token: &str) -> Result<Refreshed, sqlx::Error> {
     let Some(found) = found.filter(|found| found.alive) else {
         return Ok(Refreshed::Ended);
     };
-    if found.reused {
+    if found.copied {
         tx.rollback().await?;
         end_copied(app, found.user_id, found.id).await?;
         return Ok(Refreshed::Ended);

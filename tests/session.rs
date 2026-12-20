@@ -7,6 +7,7 @@ use common::{
     Answer, Browser, DASHBOARD, ORIGIN, RIGHT, TestDb, app, router, run, texts, until_one_waits,
 };
 use serde_json::json;
+use sqlx::PgPool;
 
 const ACCESS: &str = "mrt3d_access";
 const REFRESH: &str = "mrt3d_refresh";
@@ -41,14 +42,14 @@ async fn a_refresh_token_works_once_and_late_reuse_ends_the_session() {
     // Grace counts from the first use and not from the last one.
     run(
         &pool,
-        "UPDATE auth.refresh_tokens SET used_at = used_at - interval '9 seconds'",
+        "UPDATE auth.refresh_tokens SET used_at = used_at - interval '6 seconds'",
     )
     .await
     .unwrap();
     assert_eq!(stolen.clone().refresh().await, 204);
     run(
         &pool,
-        "UPDATE auth.refresh_tokens SET used_at = used_at - interval '2 seconds'",
+        "UPDATE auth.refresh_tokens SET used_at = used_at - interval '5 seconds'",
     )
     .await
     .unwrap();
@@ -83,6 +84,66 @@ async fn tabs_that_refresh_at_the_same_moment_all_go_on() {
         tabs.spawn(async move { tab.refresh().await });
     }
     assert_eq!(tabs.join_all().await, [204; 8]);
+    db.drop().await;
+}
+
+/// Moves the life of every token so many seconds into the past.
+async fn later(pool: &PgPool, seconds: u32) {
+    let sql = format!(
+        "UPDATE auth.refresh_tokens SET issued_at = issued_at - interval '{seconds} seconds',
+                used_at = used_at - interval '{seconds} seconds'"
+    );
+    run(pool, &sql).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_copied_token_that_was_used_within_the_grace_period_is_found() {
+    let Some((db, pool)) = TestDb::with_accounts("copied").await else {
+        return;
+    };
+    // How long after the thief the person comes, and whether the next refresh of the thief finds that already.
+    for (login, between, at_once) in [("otto", 8, true), ("edi", 2, false)] {
+        let mut person = Browser::new(&router(&pool));
+        person.sign_in(login, RIGHT).await.location();
+        let mut thief = person.clone();
+        assert_eq!(thief.refresh().await, 204);
+        later(&pool, between).await;
+        // Within the grace period both get a token and look like two tabs.
+        assert_eq!(person.refresh().await, 204);
+        later(&pool, 600).await;
+        if !at_once {
+            assert_eq!(thief.refresh().await, 204);
+            later(&pool, 600).await;
+            assert_eq!(person.refresh().await, 401);
+        }
+        assert_eq!(thief.refresh().await, 401, "{login}");
+        assert_eq!(person.refresh().await, 401, "{login}");
+        assert_eq!(person.state().await, "signed_out");
+    }
+    let reused = "SELECT action FROM auth.audit_log WHERE action = 'session.reused'";
+    assert_eq!(texts(&pool, reused).await.len(), 2);
+    db.drop().await;
+}
+
+/// The browser keeps the answer that comes last, which can be the one with the older token.
+#[tokio::test]
+async fn two_honest_tabs_go_on_with_either_token() {
+    let Some((db, pool)) = TestDb::with_accounts("tabs").await else {
+        return;
+    };
+    for keeps_older in [true, false] {
+        let mut older = Browser::new(&router(&pool));
+        older.sign_in("otto", RIGHT).await.location();
+        let mut newer = older.clone();
+        assert_eq!(older.refresh().await, 204);
+        later(&pool, 2).await;
+        assert_eq!(newer.refresh().await, 204);
+        let mut browser = if keeps_older { older } else { newer };
+        for _ in 0..3 {
+            later(&pool, 600).await;
+            assert_eq!(browser.refresh().await, 204, "{keeps_older}");
+        }
+    }
     db.drop().await;
 }
 
