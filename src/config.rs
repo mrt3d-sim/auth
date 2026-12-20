@@ -100,11 +100,9 @@ impl Config {
         let from = from
             .parse()
             .map_err(|_| "AUTH_MAIL_FROM must be an e-mail address")?;
-        let mailer = value("AUTH_SMTP_URL")
-            .map(|url| {
-                Mailer::new(&url, from).ok_or("AUTH_SMTP_URL must be like smtp://mailpit:1025")
-            })
-            .transpose()?;
+        let https = public_origin.starts_with("https://");
+        let mailer = value("AUTH_SMTP_URL").map(|url| Mailer::new(&url, from, https));
+        let mailer = mailer.transpose()?;
         let amqp = value("AUTH_AMQP_URL")
             .map(|url| {
                 events::address(&url).ok_or("AUTH_AMQP_URL must be like amqp://rabbitmq:5672/")
@@ -387,7 +385,7 @@ mod tests {
             ("AUTH_AMQP_URL", &["amqps://mq:5671", "mq:5672"]),
             (
                 "AUTH_SMTP_URL",
-                &["mailpit:1025", "http://mailpit", "smtps://mail.example.org"],
+                &["mailpit:1025", "http://mailpit", "smtp://u:k@mailpit"],
             ),
             ("AUTH_MAIL_FROM", &["nobody", "a@b@c"]),
             ("AUTH_SIGNING_KEY_PREVIOUS", &["x"]),
