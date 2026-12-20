@@ -30,6 +30,12 @@ async function everyPage(page: Page, stack: Stack, look: (name: string) => Promi
     await page.goto(path);
     await look('account');
   }
+  stack.sql(`INSERT INTO auth.pending_emails (user_id, email, code_hash, expires_at)
+    SELECT id, '${'long'.repeat(12)}@example.org', sha256('a'), now() + interval '1 hour' FROM auth.users WHERE login = 'operator'`);
+  for (const path of ['/account', '/account?problem=email_not_sent', '/account/confirm/a', '/account/confirm/b']) {
+    await page.goto(path);
+    await look(`${path} waiting`);
+  }
   // Linked, then with Google alone: first credentials, and later the way to them.
   for (const change of ["google_sub = 'a'", 'credential_hash = NULL']) {
     stack.sql(`UPDATE auth.users SET ${change} WHERE login = 'operator'`);

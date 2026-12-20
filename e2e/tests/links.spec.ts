@@ -6,15 +6,15 @@ import { MAILPIT } from '../docker.ts';
 /** Made up for one run, like every other. */
 const fresh = (): string => randomBytes(24).toString('base64url');
 
-/** The link in the one message to this address. */
-async function mailedLink(request: APIRequestContext, email: string): Promise<string> {
+/** The link in the newest message to this address. `start`: of its path. */
+async function mailedLink(request: APIRequestContext, email: string, start: string): Promise<string> {
   const search = `${MAILPIT}/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`;
   const read = async (): Promise<string> => {
     const response = await request.get(search);
     return response.ok() ? await response.text() : '';
   };
-  await expect.poll(read).toContain('/setup/');
-  return /http\S+\/setup\/\w+/.exec(await read())?.[0] ?? '';
+  await expect.poll(read).toContain(start);
+  return new RegExp(`http\\S+${start}\\w+`).exec(await read())?.[0] ?? '';
 }
 
 const title = (page: Page, text: string): Promise<void> =>
@@ -24,7 +24,7 @@ for (const javaScriptEnabled of [true, false]) {
   test.describe(javaScriptEnabled ? 'with scripts' : 'without JavaScript', () => {
     test.use({ javaScriptEnabled });
 
-    test('an invitation, then the account page', async ({ page, stack, browser }) => {
+    test('an invitation, then the account page', async ({ page, stack, browser, request }) => {
       const link = newLink(stack, 'invitations', 'nia');
       await page.goto(link);
       await title(page, 'Terima undangan');
@@ -59,16 +59,43 @@ for (const javaScriptEnabled of [true, false]) {
       await expect(page.locator('#display_name')).toHaveValue('Nia Baru');
       // Another address, with the credentials in the same form.
       await expect(page.locator('#email')).toHaveValue('nia@example.org');
-      await page.locator('#email').fill('nia.baru@example.org');
+      const email = `nia-${fresh().toLowerCase()}@example.org`;
+      await page.locator('#email').fill(email);
       await page.locator('#current_for_email').fill(fresh());
       await page.keyboard.press('Enter');
       await expect(page.getByRole('alert')).toContainText('salah');
-      await expect(page.locator('#email')).toHaveValue('nia.baru@example.org');
+      await expect(page.locator('#email')).toHaveValue(email);
       await expect(page.locator('#current_for_email')).toHaveValue('');
       await page.locator('#current_for_email').fill(first);
       await page.keyboard.press('Enter');
-      await expect(page.getByRole('status')).toContainText('Alamat e-mail disimpan');
-      await expect(page.locator('#email')).toHaveValue('nia.baru@example.org');
+      await expect(page.getByRole('status')).toContainText('sudah dikirim ke alamat baru');
+      await expect(page.getByText('nia@example.org', { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Batalkan alamat baru' }).click();
+      await expect(page.getByRole('status')).toContainText('dibatalkan');
+      await expect(page.locator('#email')).toHaveValue('nia@example.org');
+      await page.locator('#email').fill(email);
+      await page.locator('#current_for_email').fill(first);
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('status')).toContainText('sudah dikirim ke alamat baru');
+
+      // Opened where nobody is signed in: there by way of the sign-in page, and only the button confirms.
+      await phone.context().clearCookies();
+      const confirm = await mailedLink(request, email, '/account/confirm/');
+      await phone.goto(confirm);
+      await title(phone, 'Masuk');
+      await fillSignIn(phone, 'nia', first);
+      await title(phone, 'Konfirmasi alamat e-mail');
+      await expect(phone.getByText(email, { exact: true })).toBeVisible();
+      await page.goto(`/account?return_to=${encodeURIComponent(from)}`);
+      await expect(page.getByText('Menunggu konfirmasi')).toBeVisible();
+      await phone.getByRole('button', { name: 'Konfirmasi alamat ini' }).click();
+      await expect(phone.getByRole('status')).toContainText('Alamat e-mail disimpan');
+      await expect(phone.locator('#email')).toHaveValue(email);
+      await phone.goto(confirm);
+      await title(phone, 'Tautan tidak berlaku lagi');
+      await page.reload();
+      await expect(page.locator('#email')).toHaveValue(email);
+      await expect(page.getByText('Menunggu konfirmasi')).toHaveCount(0);
       await page.getByRole('button', { name: 'Akhiri sesi lain' }).click();
       await expect(page.locator('.sessions li')).toHaveCount(1);
       await phone.goto('/account');
@@ -98,7 +125,7 @@ for (const javaScriptEnabled of [true, false]) {
       await page.waitForURL(/done=sent/);
       await expect(page.locator('form')).toHaveCount(0);
 
-      await page.goto(await mailedLink(request, email));
+      await page.goto(await mailedLink(request, email, '/setup/'));
       await title(page, 'Pilih kata sandi');
       await expect(page.locator('#login')).toHaveValue('operator');
       await fillNew(page, fresh());
