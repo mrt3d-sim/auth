@@ -194,13 +194,15 @@ pub fn required(variable: &str) -> bool {
     env::var(variable).is_ok_and(|v| v == "1")
 }
 
-/// A pool whose server refuses every connection.
+/// A pool whose server refuses every connection. Without the limit SQLx tries again for 30 s.
 pub fn unreachable_pool() -> PgPool {
     let closed = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap();
-    PgPool::connect_lazy(&format!("postgres://auth@{closed}/auth")).unwrap()
+    let pool = PgPoolOptions::new().acquire_timeout(Duration::from_secs(1));
+    pool.connect_lazy(&format!("postgres://auth@{closed}/auth"))
+        .unwrap()
 }
 
 pub struct Answer {
