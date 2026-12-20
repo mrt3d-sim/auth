@@ -34,6 +34,15 @@
   <section aria-labelledby="address">
     <h2 id="address">{{ i18n::tr("invitation.email") }}</h2>
     <p class="muted">{{ i18n::tr("account.email_note") }}</p>
+    {% if let Some(waiting) = waiting %}
+    <p class="fact note"><span>{{ i18n::tr("account.email_now") }}</span> {% if let Some(email) = user.email %}<b>{{ email }}</b>{% else %}{{ i18n::tr("account.no_email") }}{% endif %}</p>
+    <p class="fact"><span>{{ i18n::tr("account.email_waiting") }}</span> <b>{{ waiting.email }}</b></p>
+    <p class="muted note">{{ i18n::tr("account.email_waiting_note") }} {{ self::jakarta(*waiting.expires_at) }}.</p>
+    <form method="post" action="/account/email/cancel">
+      {% call back_field(return_to) %}{% endcall %}
+      <button class="btn">{{ i18n::tr("account.email_cancel") }}</button>
+    </form>
+    {% endif %}
     {% if user.credentials_set || fresh %}
     <form method="post" action="/account/email">
       {% call back_field(return_to) %}{% endcall %}

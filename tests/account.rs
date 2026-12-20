@@ -251,8 +251,9 @@ async fn ones_own_address_changes_with_proof_only() {
         assert_eq!(texts(&pool, open).await.len(), 1);
     }
 
+    // The address of now again, and none at all, count at once; a new one waits for its link (tests/links.rs).
     let fields = [
-        ("email", " Olga.New@example.org "),
+        ("email", " Olga@example.org "),
         ("current", RIGHT),
         ("return_to", FROM),
     ];
@@ -260,11 +261,8 @@ async fn ones_own_address_changes_with_proof_only() {
     let to = to.location().to_owned();
     assert!(to.starts_with("/account?done=email&return_to="), "{to}");
     let page = browser.get(&to).await.text;
-    assert!(
-        page.contains("Alamat e-mail disimpan") && page.contains(new),
-        "{page}"
-    );
-    assert_eq!(texts(&pool, email).await, [new]);
+    assert!(page.contains("Alamat e-mail disimpan"), "{page}");
+    assert_eq!(texts(&pool, email).await, ["olga@example.org"]);
     assert!(texts(&pool, open).await.is_empty());
     let none = [("email", ""), ("current", RIGHT)];
     let answer = browser.post("/account/email", &none).await;

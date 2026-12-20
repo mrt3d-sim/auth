@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    Person, Row, Slice, created, insert, links,
+    Person, Row, Slice, created, email, insert, links,
     links::{Link, SETUP_HOURS},
     normal_email, normal_login, normal_name, person,
 };
@@ -128,7 +128,8 @@ pub struct NewUser {
     pub roles: Vec<String>,
 }
 
-fn optional_email(text: &str) -> Result<Option<String>, Reason> {
+/// Empty for none.
+pub fn optional_email(text: &str) -> Result<Option<String>, Reason> {
     match text.trim() {
         "" => Ok(None),
         text => Ok(Some(normal_email(text).ok_or(Reason::InvalidEmail)?)),
@@ -204,8 +205,9 @@ pub async fn update(
     if changed.contains(&"email") {
         // One may be on its way to the old address.
         links::revoke_setup(&mut change.db, id, false).await?;
+        email::forget(&mut change.db, id).await?;
         if let Some(old) = user.email {
-            change.leaves(old, &user.person.login);
+            change.tell_of("address", old, user.person.login);
         }
     }
     let detail = json!({ "changed": changed });
@@ -214,31 +216,6 @@ pub async fn update(
         .record("user.updated", ("user", &target), detail)
         .await?;
     find(&mut *change.db, id).await
-}
-
-/// The address that a person gives for themselves; empty for none. The same one again says that it is right, whoever set
-/// it. The proof that the account is theirs is for the caller.
-pub async fn set_own_email(change: &mut Change, email: &str) -> Result<(), Refusal> {
-    let id = change.actor.person.id;
-    let email = optional_email(email)?;
-    let old: Option<String> = sqlx::query_scalar(
-        "UPDATE auth.users SET email = $2, email_set_by = NULL, updated_at = now() WHERE id = $1
-         RETURNING old.email",
-    )
-    .bind(id)
-    .bind(&email)
-    .fetch_one(&mut *change.db)
-    .await?;
-    if let Some(old) = old.filter(|old| Some(old) != email.as_ref()) {
-        let login = change.actor.person.login.clone();
-        change.leaves(old, &login);
-    }
-    links::revoke_setup(&mut change.db, id, false).await?;
-    let target = id.to_string();
-    let detail = json!({ "changed": ["email"] });
-    Ok(change
-        .record("user.updated", ("user", &target), detail)
-        .await?)
 }
 
 pub async fn set_roles(change: &mut Change, id: &str, roles: &[String]) -> Result<User, Refusal> {
@@ -330,6 +307,7 @@ pub async fn disable(change: &mut Change, id: &str) -> Result<User, Refusal> {
     set_status(change, id, "disabled").await?;
     session::revoke(&mut change.db, id, Which::All, "disabled").await?;
     links::revoke_setup(&mut change.db, id, false).await?;
+    email::forget(&mut change.db, id).await?;
     links::revoke_made_by(change, id).await?;
     find(&mut *change.db, id).await
 }
@@ -363,6 +341,7 @@ pub async fn delete(change: &mut Change, id: &str) -> Result<User, Refusal> {
         .await?;
     session::revoke(&mut change.db, id, Which::All, "deleted").await?;
     links::revoke_setup(&mut change.db, id, false).await?;
+    email::forget(&mut change.db, id).await?;
     links::revoke_made_by(change, id).await?;
     find(&mut *change.db, id).await
 }

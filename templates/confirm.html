@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="card">
+  <h1>{{ i18n::tr("confirm.title") }}</h1>
+  <p class="muted">{{ i18n::tr("confirm.intro") }}</p>
+  {% include "problem.html" %}
+  <form method="post">
+    <p class="fact"><span>{{ i18n::tr("sign_in.login") }}</span> <b>{{ login }}</b></p>
+    <p class="fact"><span>{{ i18n::tr("invitation.email") }}</span> <b>{{ email }}</b></p>
+    <button class="btn btn-primary">{{ i18n::tr("confirm.submit") }}</button>
+  </form>
+</div>
+{% endblock %}

@@ -83,7 +83,7 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 | `AUTH_KEY_FILE` | none; in the image `/var/lib/auth/signing-key` | A file with such a value, for example on a volume. In development the service puts the key there that it made, so that it survives a restart and `auth token mint` can use it |
 | `AUTH_DEV_MODE` | `false` | `true`: without a key the service makes one, and without a file that key lasts until it stops. Only for one machine; never set it where the service is hosted |
 | `AUTH_SIGNING_KEY_PREVIOUS` | none | The key before, so that tokens it signed still count |
-| `AUTH_SMTP_URL` | none | Mail server: `smtp://<host>:<port>`, with TLS `smtps://<user>:<key>@<host>:465` or `smtp://<user>:<key>@<host>:587?tls=required` (STARTTLS), both parts percent-encoded. A login without TLS is refused, and with an `https` origin also a mail server on another machine without TLS. Empty: no mail, and an admin hands the link over |
+| `AUTH_SMTP_URL` | none | Mail server: `smtp://<host>:<port>`, with TLS `smtps://<user>:<key>@<host>:465` or `smtp://<user>:<key>@<host>:587?tls=required` (STARTTLS), both parts percent-encoded. A login without TLS is refused, and with an `https` origin also a mail server on another machine without TLS. Empty: no mail; an admin hands the link over, and nobody can give themselves another address |
 | `AUTH_MAIL_FROM` | `mrt3d-sim@localhost` | Sender of the messages |
 | `AUTH_AMQP_URL` | none | RabbitMQ, `amqp://…`. Empty: no events |
 | `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_KEY` | none | The client for sign-in with Google ([SETUP.md](SETUP.md), section 5). Both or none. Without them there is no button, and the routes answer 404 |
@@ -122,13 +122,18 @@ refresh by themselves. A key that the service made goes away with its container.
   Disabling or deleting a person also revokes the links and invitations they made.
 - **A set-up link leaves one way in**, the one that was chosen: credentials remove the Google account, and the other way round.
 - **`/forgot`** gives the same answer for every name, in the same time: 3 messages per name and then one in 10 minutes, over all 20 and then
-  one per minute. Without a mail server the page names an owner instead. A link goes only to an address that the person set, that
+  one per minute (requests for a new address count here too, per account). Without a mail server the page names an owner instead. A link goes only to an address that the person set, that
   Google verified when they accepted the invitation, that came from the command line, or that was set by somebody who could make a
   set-up link for the account now. Who invites sets the address, too, because they see the link; the person confirms it on `/account`.
   The service does not know who set an address before this rule existed (migration 0007), and sends there.
 - **`/account`** is for everybody who is signed in: display name, address and credentials (both ask for the current
   ones; new ones end all other sessions), the Google account, and the open sessions. One's own address changes only here, and nobody
   makes a set-up link for themselves: an open session alone never becomes new credentials.
+- **A new address of one's own** waits until its person opens the link that goes there, which is valid for an hour, and presses the
+  button. Until then the old one stays in force, for `/forgot` too. The link works only in a session of the same account, because a
+  mistyped address belongs to a stranger; for the same reason the message names no account. `/account` shows the waiting address and can
+  cancel it. A newer request replaces it, and a set-up link, the command line, a disabled account or an address from an admin ends it.
+  To remove the address needs no link, and one that an admin sets counts at once.
 - **Google** signs in an account that is linked, and never makes one: an unknown Google account gets a sentence, and nothing about it is
   stored. Linking needs another key: the credentials of the account, an invitation (the address that Google has verified must be the
   invited one) or a set-up link. Only `sub` is stored. Unlinking asks for the credentials too, ends all other sessions, and is refused
@@ -137,15 +142,17 @@ refresh by themselves. A key that the service made goes away with its container.
 - **The way to Google** is the authorization code flow with PKCE (S256), `state` and `nonce`. A signed cookie holds them for 10 minutes
   together with what the person wants; it works once. The ID token is checked for signature (RS256, keys of the provider, kept for an
   hour), issuer, audience, expiry, time of issue and nonce. A restart of `auth` ends the sign-ins that are at Google at that moment.
-- **Return address:** parsed as a URL; its origin must be one of the apps (or it is `/account`), otherwise the start page is used.
+- **Return address:** parsed as a URL; its origin must be one of the apps (or it is `/account` or the link to confirm an address),
+  otherwise the start page is used.
 - **Stored** is an Argon2id hash (64 MiB, 3 rounds). An unknown username costs the same time and gets the same answer.
 - **New credentials** are 15 to 256 characters, not one character again and again, and not the username.
-- **Another address:** when the address of an account changes or is taken away, the old one gets a message, without the new one.
+- **The old address** gets a message when an admin changes it, when it is taken away and when its person asks for another one. The message
+  does not name the new one.
 - **Limit:** per username 5 attempts and then one per minute, over all 30 and then one per 5 seconds. It slows down and never
   locks. A browser that signed in before has its own 5 attempts, so a flood of guesses does not keep its user out. A
   restart clears the limit.
 - **Limits per client address**, asked before the shared ones, so that one client cannot use those up: 15 wrong sign-ins and then one per
-  10 seconds, 10 requests on `/forgot` and then one per 2 minutes, 20 departures to Google and 20 ways back and then one per
+  10 seconds, 10 requests on `/forgot` or for a new address and then one per 2 minutes, 20 departures to Google and 20 ways back and then one per
   10 seconds, 30 requests to pages of links and then one per 5 seconds. Over all, 60 people may leave for Google at once and then one
   per second. Beyond that the answer is a page with 429 and `Retry-After`. An IPv6 address counts as its /64. The address is only a
   keyed hash in memory: in no log and no table. Behind Docker on one machine all browsers have the same one.
@@ -169,7 +176,7 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | Action | When |
 |---|---|
 | `user.created` | A new account |
-| `user.updated` | Display name or address, by an admin or on the account page |
+| `user.updated` | Display name or address, by an admin or on the account page; a new address of one's own when it is confirmed |
 | `user.roles_changed` | With `added` and `removed` |
 | `user.disabled`, `user.enabled`, `user.deleted` | Status. A deleted account keeps its username and its rows |
 | `user.credentials_changed` | On the account page, by a set-up link or on the command line. With `removed` when a set-up link left only Google |
@@ -193,7 +200,7 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | Database hangs | Every answer within about 2 s |
 | Google does not answer | The person gets a sentence after 3 s, at most 8 s; every other way to sign in works |
 | Google settings removed | Accounts with Google alone cannot sign in; give them a set-up link or use the command line |
-| Mail server not there | The call works and answers `email_sent: false`, at once or, when the server is silent, after 8 s; the log says why, without the address. Only the admin waits for mail (gRPC `CreateUser`, `CreateSetupLink` and `CreateInvitation`), a page never does |
+| Mail server not there | The call works and answers `email_sent: false`, at once or, when the server is silent, after 8 s; the log says why, without the address. The admin waits for mail (gRPC `CreateUser`, `CreateSetupLink` and `CreateInvitation`), and so does a person who asks for a new address: without the message it does not change. No other page waits |
 | RabbitMQ not there | Nothing waits for it. One warning, a new try every 5 s, and the events until then are lost |
 | SIGTERM or SIGINT | Finishes open requests for up to 5 s, then exits with code 0 |
 

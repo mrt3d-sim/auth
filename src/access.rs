@@ -207,8 +207,8 @@ pub struct Change {
     pub actor: Actor,
     app: App,
     to_send: Vec<Event>,
-    /// Addresses that an account had until this change, with its login.
-    left: Vec<(String, String)>,
+    /// The kind of a message, the address for it and the login that it names.
+    to_tell: Vec<(&'static str, String, String)>,
 }
 
 impl Change {
@@ -220,7 +220,7 @@ impl Change {
             actor,
             app: app.clone(),
             to_send: Vec::new(),
-            left: Vec::new(),
+            to_tell: Vec::new(),
         })
     }
 
@@ -229,9 +229,15 @@ impl Change {
         self.to_send.push(event);
     }
 
-    /// After the commit this address hears that the account left it: somebody else may have done that.
-    pub fn leaves(&mut self, email: String, login: &str) {
-        self.left.push((email, login.to_owned()));
+    /// After the commit the old address of this account hears of the change: somebody else may have made it. `kind`: as
+    /// in `Letter`.
+    pub fn tell_of(&mut self, kind: &'static str, email: String, login: String) {
+        self.to_tell.push((kind, email, login));
+    }
+
+    /// The same for the account of the acting person.
+    pub fn tell(&mut self, kind: &'static str, email: String) {
+        self.tell_of(kind, email, self.actor.person.login.clone());
     }
 
     /// The audit row; see `audit::record` for what `detail` may not hold.
@@ -248,12 +254,12 @@ impl Change {
     pub async fn commit(self) -> Result<(), Refusal> {
         self.db.commit().await?;
         self.app.events.send(&self.to_send);
-        for (email, login) in self.left {
+        for (kind, email, login) in self.to_tell {
             let config = self.app.config.clone();
             spawn(async move {
                 let letter = Letter {
-                    kind: "address",
-                    login: &login,
+                    kind,
+                    login: Some(&login),
                     link: None,
                 };
                 if let Some(mailer) = &config.mailer {

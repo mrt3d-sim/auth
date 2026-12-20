@@ -6,7 +6,7 @@ use sqlx::{AssertSqlSafe, PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{MAX_ROLES, Row, Slice, created, insert, linked, normal_email, normal_login};
+use super::{MAX_ROLES, Row, Slice, created, email, insert, linked, normal_email, normal_login};
 use crate::{
     App,
     access::{self, Actor, Change, Reason, Refusal},
@@ -395,6 +395,7 @@ pub async fn set_up(
     .await?;
     session::revoke(&mut tx, user, Which::All, "credentials_changed").await?;
     revoke_setup(&mut tx, user, false).await?;
+    email::forget(&mut tx, user).await?;
     if google_sub.is_some() {
         linked::record(&mut tx, user, true).await?;
     }

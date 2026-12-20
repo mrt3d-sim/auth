@@ -319,7 +319,7 @@ pub async fn forgot(
             let page = app.config.page(&format!("/setup/{}", link.code));
             let letter = Letter {
                 kind: "setup",
-                login: &login,
+                login: Some(&login),
                 link: Some((&page, link.expires_at)),
             };
             if let Some(mailer) = &app.config.mailer {

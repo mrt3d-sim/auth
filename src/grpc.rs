@@ -268,7 +268,7 @@ async fn setup_link(app: &App, user: &users::User, link: Link) -> SetupLink {
     let url = app.config.page(&format!("/setup/{}", link.code));
     let letter = Letter {
         kind: "setup",
-        login: &user.person.login,
+        login: Some(&user.person.login),
         link: Some((&url, link.expires_at)),
     };
     let email_sent = mailed(app, user.email.as_deref(), &letter).await;
@@ -602,7 +602,7 @@ impl InvitationService for App {
         let accept_url = self.config.page(&format!("/invitations/{}", link.code));
         let letter = Letter {
             kind: "invitation",
-            login: &invitation.login,
+            login: Some(&invitation.login),
             link: Some((&accept_url, link.expires_at)),
         };
         let email_sent = mailed(self, Some(&invitation.email), &letter).await;

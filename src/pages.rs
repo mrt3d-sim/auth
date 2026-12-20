@@ -95,6 +95,8 @@ impl Visitor {
                         "sent",
                         "name",
                         "email",
+                        "email_asked",
+                        "email_cancelled",
                         "credentials",
                         "sessions",
                         "google_linked",

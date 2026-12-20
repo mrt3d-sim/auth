@@ -42,7 +42,7 @@ const TO_GOOGLE: Rate = rate(60, 1);
 pub enum Step {
     SignIn,
     Forgot,
-    /// To open or to use the page of an invitation or a set-up link.
+    /// To open or to use the page of a link that works once.
     Link,
     ToGoogle,
     FromGoogle,
@@ -195,7 +195,8 @@ impl Limiter {
         take_all(&mut [(allowance, &MANY)]) == Taken::Yes
     }
 
-    /// One request for a link, by the name or address that somebody typed. The same for one that does not exist.
+    /// One request for a link, by the name or address that somebody typed, or by the id of the account that asks to change
+    /// its address. The same for one that does not exist.
     pub fn take_link(&self, name: &str, client: Client) -> Taken {
         let (slot, client) = (self.slot(name), self.slot((Step::Forgot, client)));
         let mut used = self.used();

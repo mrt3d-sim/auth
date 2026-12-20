@@ -153,5 +153,6 @@ This project is not hosted. Whoever runs the service for others needs this:
    and never use `example.org` while a blog or a mailing tool lives there.
 5. **Mail with TLS.** `AUTH_SMTP_URL=smtps://<user>:<key>@<host>:465`, or `smtp://<user>:<key>@<host>:587?tls=required`. Percent-encode user and
    key (`@` is `%40`, `/` is `%2F`). The certificate of the server must be signed by a public authority; the image brings the roots. The
-   admin waits up to 8 s for the mail server, and after that gets the link to hand over.
+   admin waits up to 8 s for the mail server, and after that gets the link to hand over. Without mail, people cannot give themselves
+   another address.
 6. **A signing key** in `AUTH_SIGNING_KEY` or `AUTH_KEY_FILE`, and `AUTH_DEV_MODE` unset.

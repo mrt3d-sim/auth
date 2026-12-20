@@ -17,7 +17,8 @@ use tonic::{Status, service::Routes};
 
 use crate::{
     access::{Reason, Refusal},
-    account_page, assets,
+    account_page::{self, CONFIRM},
+    assets,
     config::Config,
     events::Events,
     google::Google,
@@ -177,6 +178,13 @@ pub fn router(app: App) -> Router {
         .route("/account", get(account_page::page))
         .route("/account/name", post(account_page::rename))
         .route("/account/email", post(account_page::change_email))
+        .route("/account/email/cancel", post(account_page::cancel_email))
+        .route(
+            CONFIRM,
+            get(account_page::confirm_page)
+                .post(account_page::confirm)
+                .layer(limited(Step::Link)),
+        )
         .route("/account/credentials", post(account_page::change))
         .route("/account/sessions", post(account_page::end_others))
         .route("/v1/session/resume", get(session_api::resume))

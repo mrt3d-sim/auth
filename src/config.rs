@@ -173,7 +173,7 @@ impl Config {
         })
     }
 
-    /// Where a page may send a person back to: an app, or the account page.
+    /// Where a page may send a person back to: an app, the account page, or the link to confirm an address.
     pub fn return_to(&self, text: &str) -> Option<Url> {
         return_to::checked(text, &self.allowed_origins)
             .or_else(|| return_to::own_account(text, &self.public_origin))

@@ -1,5 +1,6 @@
-//! The messages of this service: an invitation, a set-up link, and word to an address that an account had until now. Plain text, Indonesian and then English. A link
-//! that could not be mailed is handed over in another way, so a mail server in trouble never fails a call.
+//! The messages of this service: an invitation, a set-up link, a link that confirms a new address, and word to the old
+//! address of an account. Plain text, Indonesian and then English. A link of an administrator that could not be mailed is
+//! handed over in another way, so a mail server in trouble never fails a call.
 
 use std::time::Duration;
 
@@ -17,8 +18,8 @@ use crate::{
     i18n::{Lang, t},
 };
 
-/// For a call of `cms` that answers whether the message went out. `cms` waits 10 s for such a call, and the database may
-/// take 2 s of them.
+/// For an answer that says whether the message went out. `cms` waits 10 s for such a call, and the database may take 2 s
+/// of them.
 pub const IN_A_CALL: Duration = Duration::from_secs(8);
 pub const IN_THE_BACKGROUND: Duration = Duration::from_secs(10);
 
@@ -28,9 +29,10 @@ pub struct Mailer {
 }
 
 pub struct Letter<'a> {
-    /// `invitation`, `setup` or `address`, a part of the keys of the catalogs.
+    /// `invitation`, `setup`, `confirm`, `address` or `asked`, a part of the keys of the catalogs.
     pub kind: &'static str,
-    pub login: &'a str,
+    /// `None` when the address may belong to a stranger.
+    pub login: Option<&'a str>,
     /// With its end. `None` in a message that only tells something.
     pub link: Option<(&'a str, OffsetDateTime)>,
 }
@@ -45,10 +47,17 @@ impl Letter<'_> {
         let intro = format!("mail.{}.intro", self.kind);
         let in_one = |lang| {
             let t = |key| t(key, lang).to_owned();
-            let mut parts = vec![t(&intro), format!("{}: {}", t("sign_in.login"), self.login)];
+            let mut parts = vec![t(&intro)];
+            if let Some(login) = self.login {
+                parts.push(format!("{}: {login}", t("sign_in.login")));
+            }
+            let open = match self.kind {
+                "confirm" => "mail.confirm.open",
+                _ => "mail.open",
+            };
             match self.link {
                 Some((link, expires_at)) => parts.extend([
-                    format!("{}\n{link}", t("mail.open")),
+                    format!("{}\n{link}", t(open)),
                     format!("{} {}.", t("mail.until"), jakarta(expires_at)),
                     t("mail.ignore"),
                 ]),
@@ -269,7 +278,7 @@ mod tests {
 
     const FOR_TEST: Letter = Letter {
         kind: "setup",
-        login: "edi",
+        login: Some("edi"),
         link: None,
     };
 
@@ -360,7 +369,7 @@ mod tests {
         const LINK: &str = "http://localhost:8083/invitations/abc";
         let letter = Letter {
             kind: "invitation",
-            login: "dida",
+            login: Some("dida"),
             link: Some((LINK, OffsetDateTime::UNIX_EPOCH)),
         };
         let body = letter.body();
@@ -377,7 +386,9 @@ mod tests {
         for (kind, link) in [
             ("invitation", letter.link),
             ("setup", letter.link),
+            ("confirm", letter.link),
             ("address", None),
+            ("asked", None),
         ] {
             let letter = Letter {
                 kind,

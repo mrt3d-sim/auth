@@ -721,7 +721,8 @@ async fn an_invitation_needs_the_invited_address_and_then_first_credentials_are_
     let html = browser.get("/account").await.text;
     assert!(html.contains(r#"id="again""#) && !html.contains(r#"id="current""#));
     assert!(html.contains(r#"id="email""#) && !html.contains(r#"name="current""#));
-    let address = [("email", "new@example.org")];
+    // The address of now again, because a new one waits for a message.
+    let address = [("email", "nia@example.org")];
     let answer = browser.post("/account/email", &address).await;
     assert_eq!(answer.location(), "/account?done=email");
     let answer = browser.post("/account/credentials", &first).await;

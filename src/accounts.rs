@@ -1,6 +1,7 @@
 //! Accounts: who a person is, what they may do, and what the command line can change. The modules below hold what an
 //! administrator changes.
 
+pub mod email;
 pub mod linked;
 pub mod links;
 pub mod roles;
@@ -277,6 +278,7 @@ pub async fn set_credentials(
         .await?;
         let Some(id) = id else { return Ok(None) };
         let event = replace_credentials(&mut tx, id, &hash, None).await?;
+        email::forget(&mut tx, id).await?;
         tx.commit().await?;
         Ok(Some(event))
     };

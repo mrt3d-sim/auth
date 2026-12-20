@@ -126,7 +126,7 @@ mod tests {
         used.extend(["lang.", "theme.", "role."].map(String::from));
         // The titles of the pages are fields, not calls.
         used.extend(["sign_in.title", "signed_out.title", "error."].map(String::from));
-        used.extend(["forgot.title", "account.title"].map(String::from));
+        used.extend(["forgot.title", "account.title", "confirm.title"].map(String::from));
         // The two kinds of links, in a page and in a message.
         used.extend(["invitation.", "setup.", "mail."].map(String::from));
         assert!(used.len() > 15, "{used:?}");

@@ -1,5 +1,6 @@
 //! Where a person may be sent after a page of this service: only to one of the apps, so that a link to the sign-in
-//! page cannot end on a foreign site. The account page is the one page of this service that a person comes back to.
+//! page cannot end on a foreign site. Of the pages of this service, a person comes back only to the account page and to
+//! the one that confirms an address.
 
 use url::Url;
 
@@ -19,10 +20,14 @@ pub fn checked(text: &str, allowed: &[String]) -> Option<Url> {
     good.then_some(url)
 }
 
-/// The account page of the service at `own`, with the app that a person came from.
+/// The account page of the service at `own`, with the app that a person came from, or the link to confirm an address.
 pub fn own_account(text: &str, own: &str) -> Option<Url> {
     let url = checked(text, &[own.to_owned()])?;
-    (url.path() == "/account").then_some(url)
+    let code = url.path().strip_prefix("/account/confirm/");
+    let confirms = code.is_some_and(|code| {
+        !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    });
+    (confirms || url.path() == "/account").then_some(url)
 }
 
 /// Sets one parameter of the query and leaves every other character of the address as it was.
@@ -57,8 +62,19 @@ mod tests {
     #[test]
     fn only_the_account_page_of_this_service() {
         let own = "http://localhost:8083";
-        assert!(own_account("http://localhost:8083/account?return_to=a", own).is_some());
         for text in [
+            "http://localhost:8083/account?return_to=a",
+            "http://localhost:8083/account/confirm/0aZ9",
+        ] {
+            assert!(own_account(text, own).is_some(), "{text}");
+        }
+        for text in [
+            "http://localhost:8083/account/confirm/",
+            "http://localhost:8083/account/confirm/a/b",
+            "http://localhost:8083/account/confirm/%2e%2e",
+            "http://localhost:8083/account/confirm/../email",
+            "http://localhost:5173/account/confirm/a",
+            "http://example.org/account/confirm/a",
             "http://localhost:8083/",
             "http://localhost:8083/v1/session/resume",
             "http://localhost:8083/account/../sign-in",

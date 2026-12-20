@@ -3,7 +3,7 @@
 use askama::Template;
 use axum::{
     Form,
-    extract::{State, rejection::FormRejection},
+    extract::{Path, State, rejection::FormRejection},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
@@ -12,13 +12,19 @@ use serde::Deserialize;
 use crate::{
     App,
     access::{self, Actor, Reason},
-    accounts::{self, users},
+    accounts::{
+        self,
+        email::{self, Waiting},
+        links::Link,
+        users,
+    },
+    client::Client,
     cookies, hash,
     i18n::{self, Lang},
     icons,
     limit::Taken,
     link_pages::problem_of,
-    mail::jakarta,
+    mail::{IN_A_CALL, Letter, jakarta},
     pages::{
         Frame, HEAD_SCRIPT, Visitor, device, failed, internal, render, retry_after, signed_in,
         throttled, unavailable, user_agent,
@@ -27,6 +33,8 @@ use crate::{
     session_api::{Visit, address, start_page},
 };
 
+pub const CONFIRM: &str = "/account/confirm/{code}";
+
 #[derive(Template)]
 #[template(path = "account.html")]
 struct Account<'a> {
@@ -34,6 +42,7 @@ struct Account<'a> {
     user: &'a users::User,
     display_name: &'a str,
     email: &'a str,
+    waiting: Option<&'a Waiting>,
     sessions: &'a [Listed],
     current: uuid::Uuid,
     return_to: Option<&'a str>,
@@ -81,13 +90,28 @@ fn device_name(user_agent: Option<&str>) -> String {
 
 /// `/account` with these parameters, and with where the person came from.
 fn here(visitor: &Visitor, parameters: &[(&str, Option<&str>)]) -> String {
+    at("/account", visitor, parameters)
+}
+
+fn at(page: &str, visitor: &Visitor, parameters: &[(&str, Option<&str>)]) -> String {
     let mut all = parameters.to_vec();
     all.push(("return_to", visitor.return_to()));
-    address("/account", &all)
+    address(page, &all)
 }
 
 /// The person, or the way to become signed in and come back. `form`: what a refused form leaves in the address.
 pub async fn who(
+    app: &App,
+    visitor: &Visitor,
+    headers: &HeaderMap,
+    form: &[(&str, Option<&str>)],
+) -> Result<Box<Actor>, Response> {
+    who_at("/account", app, visitor, headers, form).await
+}
+
+/// The same on another page that a person may come back to.
+async fn who_at(
+    page: &str,
     app: &App,
     visitor: &Visitor,
     headers: &HeaderMap,
@@ -99,7 +123,7 @@ pub async fn who(
         Some(Visit::Renewable) => ("/v1/session/resume", form),
         Some(Visit::SignedOut) => ("/sign-in", &[][..]),
     };
-    let back = app.config.page(&here(visitor, parameters));
+    let back = app.config.page(&at(page, visitor, parameters));
     let to = address(path, &[("return_to", Some(&back))]);
     Err(Redirect::to(&to).into_response())
 }
@@ -124,9 +148,10 @@ async fn show(
         let id = actor.person.id;
         let user = users::get(&mut db, actor, &id.to_string()).await?;
         let fresh = session::fresh_from_google(&mut *db, actor.session).await?;
-        Ok((user, session::list(&mut *db, id).await?, fresh))
+        let waiting = email::waiting(&mut *db, id, None).await?;
+        Ok((user, session::list(&mut *db, id).await?, fresh, waiting))
     };
-    let Some(Ok((user, sessions, fresh))) = app.judged(read).await else {
+    let Some(Ok((user, sessions, fresh, waiting))) = app.judged(read).await else {
         return unavailable(app, visitor);
     };
     let start = start_page(app, &actor.person).as_str();
@@ -141,8 +166,10 @@ async fn show(
         email: visitor
             .email
             .as_deref()
+            .or(waiting.as_ref().map(|waiting| &*waiting.email))
             .or(user.email.as_deref())
             .unwrap_or_default(),
+        waiting: waiting.as_ref(),
         user: &user,
         sessions: &sessions,
         current: actor.session,
@@ -328,10 +355,11 @@ pub struct NewEmail {
     return_to: Option<String>,
 }
 
-/// With proof, because the address is a way to new credentials.
+/// With proof, because the address is a way to new credentials. A new one waits for the link that goes there.
 pub async fn change_email(
     State(app): State<App>,
     mut visitor: Visitor,
+    client: Client,
     headers: HeaderMap,
     form: Result<Form<NewEmail>, FormRejection>,
 ) -> Response {
@@ -349,22 +377,182 @@ pub async fn change_email(
     if let Err(refused) = prove(&app, &visitor, &headers, &actor, sent.current).await {
         return refused;
     }
+    let id = actor.person.id.to_string();
     let change = async {
         let mut change = access::Change::begin(&app, actor.session).await?;
-        users::set_own_email(&mut change, &sent.email).await?;
-        change.commit().await
+        let waits = match email::set_own(&mut change, &sent.email).await? {
+            None => None,
+            Some(new) => {
+                // Its mailbox may belong to somebody who did not ask.
+                if let Taken::No { wait, .. } = app.limiter.take_link(&id, client) {
+                    return Ok(Err(wait));
+                }
+                let link = email::wait_for(&mut change, &new).await?;
+                Some((new, link))
+            }
+        };
+        change.commit().await?;
+        Ok(Ok(waits))
     };
-    let (status, problem) = match app.judged(change).await {
+    let done = |what| Redirect::to(&here(&visitor, &[("done", Some(what))])).into_response();
+    let (status, problem, wait) = match app.judged(change).await {
         None => return unavailable(&app, &visitor),
-        Some(Ok(())) => {
-            return Redirect::to(&here(&visitor, &[("done", Some("email"))])).into_response();
+        Some(Ok(Ok(None))) => return done("email"),
+        Some(Ok(Ok(Some((new, link))))) => {
+            if mailed(&app, &new, &link).await {
+                return done("email_asked");
+            }
+            if app
+                .answer(email::not_sent(&app.pool, &link))
+                .await
+                .is_none()
+            {
+                return unavailable(&app, &visitor);
+            }
+            (StatusCode::SERVICE_UNAVAILABLE, "email_not_sent", None)
         }
-        Some(Err(Reason::InvalidEmail)) => (StatusCode::UNPROCESSABLE_ENTITY, "email"),
-        Some(Err(Reason::EmailTaken)) => (StatusCode::CONFLICT, "email_taken"),
+        Some(Ok(Err(wait))) => (StatusCode::TOO_MANY_REQUESTS, "links", Some(wait)),
+        Some(Err(Reason::InvalidEmail)) => (StatusCode::UNPROCESSABLE_ENTITY, "email", None),
+        Some(Err(Reason::EmailTaken)) => (StatusCode::CONFLICT, "email_taken", None),
         // The session ended in this moment; the page finds out.
         Some(Err(_)) => return Redirect::to(&here(&visitor, &[])).into_response(),
     };
-    show(&app, &visitor, &actor, status, None, Some(problem)).await
+    let page = show(&app, &visitor, &actor, status, None, Some(problem)).await;
+    match wait {
+        Some(wait) => retry_after(page, wait),
+        None => page,
+    }
+}
+
+/// Whether the mail server took the link to a new address. It names no account, because the address may be a stranger's.
+async fn mailed(app: &App, email: &str, link: &Link) -> bool {
+    let Some(mailer) = &app.config.mailer else {
+        tracing::warn!("no mail server is set, so no new address can be confirmed");
+        return false;
+    };
+    let page = app.config.page(&CONFIRM.replace("{code}", &link.code));
+    let letter = Letter {
+        kind: "confirm",
+        login: None,
+        link: Some((&page, link.expires_at)),
+    };
+    mailer.send(email, &letter, IN_A_CALL * app.patience).await
+}
+
+/// Without proof: nothing that counts changes.
+pub async fn cancel_email(
+    State(app): State<App>,
+    mut visitor: Visitor,
+    headers: HeaderMap,
+    form: Result<Form<Back>, FormRejection>,
+) -> Response {
+    let return_to = form.ok().and_then(|Form(form)| form.return_to);
+    visitor.return_to = return_to.and_then(|text| app.config.return_to(&text));
+    let again = [("problem", Some("renewed"))];
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    let cancel = async {
+        let mut change = access::Change::begin(&app, actor.session).await?;
+        email::forget(&mut change.db, actor.person.id).await?;
+        change.commit().await
+    };
+    let done = match app.judged(cancel).await {
+        Some(Ok(())) => Some("email_cancelled"),
+        Some(Err(_)) => None,
+        None => return unavailable(&app, &visitor),
+    };
+    Redirect::to(&here(&visitor, &[("done", done)])).into_response()
+}
+
+#[derive(Template)]
+#[template(path = "confirm.html")]
+struct Confirm<'a> {
+    frame: Frame,
+    login: &'a str,
+    email: &'a str,
+    problem: Option<&'a str>,
+}
+
+/// The person and the address that waits for this link. Only in a session of the same account: otherwise whoever has a
+/// mistyped address could confirm it and then ask for new credentials. A link of another account looks like one that
+/// never was.
+async fn confirmable(
+    app: &App,
+    visitor: &Visitor,
+    headers: &HeaderMap,
+    code: &str,
+    form: &[(&str, Option<&str>)],
+) -> Result<(Box<Actor>, Waiting), Response> {
+    let page = CONFIRM.replace("{code}", code);
+    let actor = who_at(&page, app, visitor, headers, form).await?;
+    let look = email::waiting(&app.pool, actor.person.id, Some(code));
+    match app.answer(look).await {
+        None => Err(unavailable(app, visitor)),
+        Some(None) => Err(dead(app, visitor)),
+        Some(Some(waiting)) => Ok((actor, waiting)),
+    }
+}
+
+fn dead(app: &App, visitor: &Visitor) -> Response {
+    failed(app, visitor, StatusCode::GONE, "link_address")
+}
+
+fn show_confirm(
+    app: &App,
+    visitor: &Visitor,
+    (actor, waiting): &(Box<Actor>, Waiting),
+    status: StatusCode,
+    problem: Option<&str>,
+) -> Response {
+    render(app, visitor, status, "confirm.title", |frame| Confirm {
+        frame,
+        login: &actor.person.login,
+        email: &waiting.email,
+        problem,
+    })
+}
+
+/// Changes nothing: programs that check messages open every link.
+pub async fn confirm_page(
+    State(app): State<App>,
+    visitor: Visitor,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    match confirmable(&app, &visitor, &headers, &code, &[]).await {
+        Ok(found) => show_confirm(&app, &visitor, &found, StatusCode::OK, visitor.problem),
+        Err(instead) => instead,
+    }
+}
+
+pub async fn confirm(
+    State(app): State<App>,
+    visitor: Visitor,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let again = [("problem", Some("renewed"))];
+    let found = match confirmable(&app, &visitor, &headers, &code, &again).await {
+        Ok(found) => found,
+        Err(instead) => return instead,
+    };
+    let confirm = async {
+        let mut change = access::Change::begin(&app, found.0.session).await?;
+        email::confirm(&mut change, &code).await?;
+        change.commit().await
+    };
+    match app.judged(confirm).await {
+        Some(Ok(())) => Redirect::to("/account?done=email").into_response(),
+        Some(Err(Reason::EmailTaken)) => {
+            let status = StatusCode::CONFLICT;
+            show_confirm(&app, &visitor, &found, status, Some("email_taken"))
+        }
+        // Used, replaced or withdrawn in this moment, or the session ended.
+        Some(Err(_)) => dead(&app, &visitor),
+        None => unavailable(&app, &visitor),
+    }
 }
 
 #[derive(Deserialize)]

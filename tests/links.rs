@@ -632,13 +632,16 @@ async fn the_old_address_hears_that_the_account_left_it() {
     update("Edi", &first).await.unwrap();
     update("Edi", "nothing").await.unwrap_err();
     update("Edi", &second).await.unwrap();
-    // The person, and then the administrator takes the address away.
+    // The person takes it away, and then the administrator does.
     let mut browser = Browser::new(&auth::router(app.clone()));
     browser.sign_in("edi", RIGHT).await.location();
     for _ in 0..2 {
-        let fields = [("email", &*third), ("current", RIGHT)];
-        browser.post("/account/email", &fields).await.location();
+        browser
+            .post("/account/email", &[("email", ""), ("current", RIGHT)])
+            .await
+            .location();
     }
+    update("Edi", &third).await.unwrap();
     update("Edi", "").await.unwrap();
 
     for old in [&first, &second, &third] {
@@ -1091,5 +1094,380 @@ async fn an_invitation_to_an_address_of_the_inviter_opens_no_later_owner() {
     let answer = nia.post("/account/email", &fields).await;
     assert_eq!(answer.location(), "/account?done=email");
     assert_eq!(forgot(&pool, &mut visitor(), "nia").await, 2);
+    db.drop().await;
+}
+
+const CONFIRM: &str = "/account/confirm/";
+const WAITING: &str = "SELECT email FROM auth.pending_emails ORDER BY 1";
+
+/// The account `edi` asks for this address.
+async fn ask(browser: &mut Browser, email: &str) -> Answer {
+    let fields = [("email", email), ("current", RIGHT)];
+    browser.post("/account/email", &fields).await
+}
+
+/// The path of the link in a message.
+fn link_in(message: &Value, start: &str) -> String {
+    let text = message["Text"].as_str().unwrap();
+    let start = text.find(start).unwrap_or_else(|| panic!("{text}"));
+    let mut words = text[start..].split_whitespace();
+    words.next().unwrap().to_owned()
+}
+
+/// An address that waits for the link with this code, as if `edi` had asked for it.
+async fn waits(pool: &PgPool, email: &str, code: &str) {
+    let sql = format!(
+        "INSERT INTO auth.pending_emails (user_id, email, code_hash, expires_at)
+         SELECT id, '{email}', sha256('{code}'), now() + interval '1 hour' FROM auth.users WHERE login = 'edi'"
+    );
+    run(pool, &sql).await.unwrap();
+}
+
+async fn address_of(pool: &PgPool, login: &str) -> String {
+    let sql = format!("SELECT coalesce(email, '-') FROM auth.users WHERE login = '{login}'");
+    texts(pool, &sql).await.remove(0)
+}
+
+/// Finding L9: a mistyped address belongs to a stranger, who could otherwise ask for new credentials.
+#[tokio::test]
+async fn ones_own_new_address_counts_after_its_link() {
+    let Some((smtp, mailpit)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = start("confirm").await else {
+        return;
+    };
+    let (old, new) = (fresh("old"), fresh("new"));
+    // Somebody else set the address, and a link of an administrator is open.
+    let sql = format!(
+        "UPDATE auth.users SET email = '{old}', email_set_by = (SELECT id FROM auth.users WHERE login = 'olga')
+          WHERE login = 'edi'"
+    );
+    run(&pool, &sql).await.unwrap();
+    let app = app(&pool, &[("AUTH_SMTP_URL", &smtp)]);
+    let setup = setup_link(&app, "edi").await;
+    messages(&mailpit, &old, 1).await;
+    let (log, _guard) = Log::start();
+    let router = auth::router(app.clone());
+    let mut edi = Browser::new(&router);
+    edi.sign_in("edi", RIGHT).await.location();
+
+    let typed = format!(" {} ", new.to_uppercase());
+    let to = ask(&mut edi, &typed).await.location().to_owned();
+    assert_eq!(to, "/account?done=email_asked");
+    let page = edi.get(&to).await.text;
+    for text in [
+        "sudah dikirim ke alamat baru",
+        "is on its way to the new address",
+        "Menunggu konfirmasi",
+        &format!("<b>{old}</b>"),
+        &format!("<b>{new}</b>"),
+        r#"action="/account/email/cancel""#,
+    ] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    assert_eq!(address_of(&pool, "edi").await, old);
+    let minutes =
+        "SELECT (extract(epoch FROM expires_at - now()) / 60)::int::text FROM auth.pending_emails";
+    assert!(["59", "60"].contains(&&*texts(&pool, minutes).await[0]));
+
+    // The message to the new address does not say whose account it is.
+    let message = messages(&mailpit, &new, 1).await.remove(0);
+    let text = message["Text"].as_str().unwrap();
+    assert!(
+        text.contains("Konfirmasi") || text.contains("konfirmasi"),
+        "{text}"
+    );
+    for told in ["edi", "Username", "Nama pengguna", &old] {
+        assert!(!text.contains(told), "{told}: {text}");
+    }
+    let link = link_in(&message, CONFIRM);
+    // The old one hears that it was asked for, and not where it goes.
+    let message = messages(&mailpit, &old, 2).await.remove(0);
+    assert!(
+        message["Subject"]
+            .as_str()
+            .unwrap()
+            .starts_with("Permintaan mengganti alamat")
+    );
+    let text = message["Text"].as_str().unwrap();
+    assert!(
+        text.contains("Username: edi") && !text.contains("example.org"),
+        "{text}"
+    );
+
+    // Until then it opens nothing: the old address gets the link of `/forgot`, also when the new one is named.
+    let mut stranger = Browser::new(&router);
+    for name in [&*new, "edi"] {
+        stranger.post("/forgot", &[("login", name)]).await;
+    }
+    let found = messages(&mailpit, &old, 3).await;
+    link_in(&found[0], "/setup/");
+    messages(&mailpit, &new, 1).await;
+
+    // The stranger has the link but no session, and then one of another account.
+    let back = format!("{}{link}", common::ORIGIN);
+    for _ in 0..2 {
+        let query = url::form_urlencoded::byte_serialize(back.as_bytes()).collect::<String>();
+        let sign_in = format!("/sign-in?return_to={query}");
+        assert_eq!(stranger.get(&link).await.location(), sign_in);
+        assert_eq!(stranger.post(&link, &[]).await.location(), sign_in);
+    }
+    stranger.sign_in("otto", RIGHT).await.location();
+    let unknown = format!("{CONFIRM}{}", "0".repeat(64));
+    for path in [&link, &unknown] {
+        let answers = [stranger.get(path).await, stranger.post(path, &[]).await];
+        for answer in answers {
+            assert_eq!(answer.status, 410);
+            assert!(answer.text.contains("Tautan tidak berlaku lagi"));
+            assert!(!answer.text.contains(&new));
+        }
+    }
+    assert_eq!(address_of(&pool, "otto").await, "-");
+
+    // The person signs in on another device and comes back. To look changes nothing.
+    let mut phone = Browser::new(&router);
+    let fields = [("login", "edi"), ("password", RIGHT), ("return_to", &back)];
+    assert_eq!(phone.post("/sign-in", &fields).await.location(), back);
+    for _ in 0..2 {
+        let page = phone.get(&link).await;
+        assert!(page.status == 200 && page.text.contains(&format!("<b>{new}</b>")));
+    }
+    phone.origin = Some("http://example.org".into());
+    assert_eq!(phone.post(&link, &[]).await.status, 403);
+    phone.origin = Some(common::ORIGIN.into());
+    assert_eq!(address_of(&pool, "edi").await, old);
+
+    // With an old token the form goes by way of a new one, and is sent once more.
+    phone.cookies.get_mut("mrt3d_access").unwrap().0 = "old".into();
+    let to = phone.post(&link, &[]).await.location().to_owned();
+    let to = phone.get(&to).await.location().to_owned();
+    let page = phone.get(path(&to)).await.text;
+    assert!(page.contains("belum disimpan"), "{page}");
+    assert_eq!(address_of(&pool, "edi").await, old);
+
+    let answer = phone.post(&link, &[]).await;
+    assert_eq!(answer.location(), "/account?done=email");
+    assert_eq!(address_of(&pool, "edi").await, new);
+    let left = "SELECT 'set_by' FROM auth.users WHERE login = 'edi' AND email_set_by IS NOT NULL
+        UNION ALL SELECT 'waiting' FROM auth.pending_emails
+        UNION ALL SELECT 'link' FROM auth.setup_links WHERE revoked_at IS NULL";
+    assert!(texts(&pool, left).await.is_empty());
+    assert_eq!(stranger.get(path(&setup.url)).await.status, 410);
+    assert_eq!(phone.get(&link).await.status, 410);
+    assert_eq!(phone.post(&link, &[]).await.status, 410);
+    let page = phone.get("/account").await.text;
+    assert!(!page.contains("Menunggu konfirmasi") && page.contains(&new));
+    let rows = "SELECT detail::text FROM auth.audit_log WHERE action = 'user.updated'";
+    assert_eq!(texts(&pool, rows).await, [r#"{"changed": ["email"]}"#]);
+    let audit = texts(&pool, "SELECT a::text FROM auth.audit_log a").await;
+    assert!(!audit.concat().contains("example.org"));
+
+    let lines = serde_json::to_string(&log.take()).unwrap();
+    let code = link.strip_prefix(CONFIRM).unwrap();
+    assert!(
+        !lines.contains("example.org") && !lines.contains(code),
+        "{lines}"
+    );
+    db.drop().await;
+}
+
+/// What ends a waiting address, so that its link is as dead as one that never was.
+#[tokio::test]
+async fn a_waiting_address_ends_with_what_it_was_asked_for() {
+    let Some((smtp, _)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = start("waiting").await else {
+        return;
+    };
+    let app = app(&pool, &[("AUTH_SMTP_URL", &smtp)]);
+    let edi = id_of(&pool, "edi").await;
+    let mut users = UserServiceClient::new(auth::grpc(app.clone()));
+    let mut browser = Browser::new(&auth::router(app.clone()));
+    browser.sign_in("edi", RIGHT).await.location();
+    run(
+        &pool,
+        "UPDATE auth.users SET email = 'edi@example.org' WHERE login = 'edi'",
+    )
+    .await
+    .unwrap();
+    let (link, next) = (format!("{CONFIRM}aa"), fresh("next"));
+    let mut password = RIGHT;
+    for how in [
+        "cancel", "same", "replace", "none", "expire", "admin", "set up", "command", "disable",
+        "delete",
+    ] {
+        waits(&pool, "waits@example.org", "aa").await;
+        assert_eq!(browser.get(&link).await.status, 200, "{how}");
+        match how {
+            "cancel" => {
+                let answer = browser.post("/account/email/cancel", &[]).await;
+                assert_eq!(answer.location(), "/account?done=email_cancelled");
+            }
+            "same" => {
+                let answer = ask(&mut browser, "Edi@example.org").await;
+                assert_eq!(answer.location(), "/account?done=email");
+                assert_eq!(address_of(&pool, "edi").await, "edi@example.org");
+            }
+            "replace" => {
+                let answer = ask(&mut browser, &next).await;
+                assert_eq!(answer.location(), "/account?done=email_asked");
+                assert_eq!(texts(&pool, WAITING).await, [&*next]);
+            }
+            "none" => {
+                let answer = ask(&mut browser, "").await;
+                assert_eq!(answer.location(), "/account?done=email");
+                assert_eq!(address_of(&pool, "edi").await, "-");
+            }
+            "expire" => {
+                let sql = "UPDATE auth.pending_emails
+                    SET created_at = now() - interval '1 hour', expires_at = now()";
+                run(&pool, sql).await.unwrap();
+                assert!(!browser.get("/account").await.text.contains("waits@"));
+            }
+            "admin" => {
+                let message = UpdateUserRequest {
+                    user_id: edi.clone(),
+                    display_name: "Edi".into(),
+                    email: "other@example.org".into(),
+                };
+                let request = request(&app, "olga", message).await;
+                users.update_user(request).await.unwrap();
+            }
+            "set up" => {
+                let setup = setup_link(&app, "edi").await;
+                // To make one is no reason.
+                assert_eq!(browser.get(&link).await.status, 200);
+                choose(&mut browser, path(&setup.url), NEW).await.location();
+                password = NEW;
+            }
+            "command" => {
+                let new = RIGHT.to_owned();
+                accounts::set_credentials(&pool, "edi", new).await.unwrap();
+                password = RIGHT;
+            }
+            "disable" => {
+                let user_id = edi.clone();
+                let request = request(&app, "olga", DisableUserRequest { user_id }).await;
+                users.disable_user(request).await.unwrap();
+                // The session in front of the link ended with the account.
+                for answer in [browser.get(&link).await, browser.post(&link, &[]).await] {
+                    assert!(answer.location().starts_with("/sign-in?"));
+                }
+            }
+            _ => {
+                let user_id = edi.clone();
+                let request = request(&app, "olga", DeleteUserRequest { user_id }).await;
+                users.delete_user(request).await.unwrap();
+            }
+        }
+        let waiting = texts(&pool, WAITING).await;
+        assert!(how == "expire" || !waiting.contains(&"waits@example.org".into()));
+        if how == "delete" {
+            break;
+        }
+        if how == "disable" {
+            let user_id = edi.clone();
+            let request = request(&app, "olga", EnableUserRequest { user_id }).await;
+            users.enable_user(request).await.unwrap();
+        }
+        browser.sign_in("edi", password).await.location();
+        assert_eq!(browser.post(&link, &[]).await.status, 410, "{how}");
+        assert_ne!(address_of(&pool, "edi").await, "waits@example.org");
+        run(&pool, "DELETE FROM auth.pending_emails").await.unwrap();
+    }
+    db.drop().await;
+}
+
+/// Nobody floods a foreign mailbox, and an address that is taken says so at both ends.
+#[tokio::test]
+async fn a_request_for_an_address_has_limits() {
+    let Some((smtp, mailpit)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = start("flood").await else {
+        return;
+    };
+    let app = app(&pool, &[("AUTH_SMTP_URL", &smtp)]);
+    let mut browser = Browser::new(&auth::router(app));
+    browser.sign_in("edi", RIGHT).await.location();
+    let (first, second) = (fresh("first"), fresh("second"));
+    // One that expired goes with the next request of anybody.
+    let sql = "INSERT INTO auth.pending_emails (user_id, email, code_hash, created_at, expires_at)
+        SELECT id, 'old@example.org', sha256('old'), now() - interval '2 hours', now() - interval '1 hour'
+          FROM auth.users WHERE login = 'otto'";
+    run(&pool, sql).await.unwrap();
+    for email in [&first, &first, &second] {
+        ask(&mut browser, email).await.location();
+        assert_eq!(texts(&pool, WAITING).await, [&**email]);
+    }
+    let answer = ask(&mut browser, &first).await;
+    assert!(answer.status == 429 && !answer.header("retry-after").is_empty());
+    assert!(answer.text.contains("Terlalu banyak permintaan tautan"));
+    assert_eq!(texts(&pool, WAITING).await, [&*second]);
+    // The replaced link, the newest, and the one after its address went to somebody else.
+    let first = messages(&mailpit, &first, 2).await;
+    for message in &first {
+        assert_eq!(
+            browser.post(&link_in(message, CONFIRM), &[]).await.status,
+            410
+        );
+    }
+    let link = link_in(&messages(&mailpit, &second, 1).await[0], CONFIRM);
+    let sql = format!("UPDATE auth.users SET email = '{second}' WHERE login = 'otto'");
+    run(&pool, &sql).await.unwrap();
+    let answer = browser.post(&link, &[]).await;
+    assert!(
+        answer.status == 409 && answer.text.contains("sudah dipakai"),
+        "{}",
+        answer.text
+    );
+    assert_eq!(address_of(&pool, "edi").await, "-");
+
+    // Of many at the same moment one wins.
+    run(
+        &pool,
+        "UPDATE auth.users SET email = NULL WHERE login = 'otto'",
+    )
+    .await
+    .unwrap();
+    let tries: Vec<_> = (0..4)
+        .map(|_| {
+            let (mut browser, link) = (browser.clone(), link.clone());
+            tokio::spawn(async move { browser.post(&link, &[]).await.status })
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for one in tries {
+        answers.push(one.await.unwrap());
+    }
+    answers.sort();
+    assert_eq!(answers, [303, 410, 410, 410]);
+    assert_eq!(address_of(&pool, "edi").await, second);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn without_a_message_no_address_waits() {
+    let Some((db, pool, _)) = start("unsent").await else {
+        return;
+    };
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let silent = format!("smtp://{}", silent.local_addr().unwrap());
+    for smtp in ["", "smtp://127.0.0.1:1", &*silent] {
+        let app = app_with_patience(&pool, &[("AUTH_SMTP_URL", smtp)], 3);
+        let mut browser = Browser::new(&auth::router(app));
+        browser.sign_in("edi", RIGHT).await.location();
+        waits(&pool, "waits@example.org", "aa").await;
+        let start = Instant::now();
+        let answer = ask(&mut browser, "new@example.org").await;
+        assert!(start.elapsed() < Duration::from_secs(40));
+        assert_eq!(answer.status, 503, "{smtp}");
+        assert!(answer.text.contains("tidak dapat dikirim"), "{smtp}");
+        assert!(answer.text.contains(r#"value="new@example.org""#));
+        assert!(texts(&pool, WAITING).await.is_empty(), "{smtp}");
+        assert_eq!(address_of(&pool, "edi").await, "-");
+    }
     db.drop().await;
 }
