@@ -421,17 +421,19 @@ pub async fn revoke_sessions(change: &mut Change, id: &str, session: &str) -> Re
     end_sessions(change, id, which).await
 }
 
-/// With the audit row, when any ended.
+/// With the event and the audit row, when any ended.
 pub async fn end_sessions(change: &mut Change, id: Uuid, which: Which) -> Result<u64, Refusal> {
     let own = id == change.actor.person.id;
     let reason = if own { "sign_out" } else { "admin" };
-    let ended = session::revoke(&mut change.db, id, which, reason).await?;
-    if ended > 0 {
-        let target = id.to_string();
-        let detail = json!({ "sessions": ended });
-        change
-            .record("session.revoked", ("user", &target), detail)
-            .await?;
-    }
+    let ended = session::end_from_outside(&mut change.db, id, which, reason).await?;
+    let Some((ended, event)) = ended else {
+        return Ok(0);
+    };
+    change.announce(event);
+    let target = id.to_string();
+    let detail = json!({ "sessions": ended });
+    change
+        .record("session.revoked", ("user", &target), detail)
+        .await?;
     Ok(ended)
 }

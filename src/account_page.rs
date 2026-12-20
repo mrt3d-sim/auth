@@ -389,9 +389,7 @@ pub async fn end_others(
         change.commit().await
     };
     match judged(end).await {
-        Some(Ok(())) => {
-            Redirect::to(&here(&visitor, &[("done", Some("sessions"))])).into_response()
-        }
+        Some(Ok(())) => renewed(&app, &visitor, "sessions"),
         Some(Err(_)) => Redirect::to(&here(&visitor, &[])).into_response(),
         None => unavailable(&app, &visitor),
     }

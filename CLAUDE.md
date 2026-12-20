@@ -63,7 +63,7 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 - The database is shared. Everything here lives in schema `auth`: write `auth.<table>` in every migration and query.
 - Never edit an applied migration; add a new file to `migrations/`. Accounts and audit rows are never deleted; the trigger `last_owner` keeps one owner who can sign in.
 - Every change to an account, a role or a link runs in `access::begin`, one after the other. A change of roles, a
-  disabled and a deleted account, and new credentials also have an event with the new version, sent after the commit.
+  disabled and a deleted account, new credentials and sessions ended from outside also have an event with the new version, sent after the commit.
 - `src/proto/` is a copy of the contract; change it there and run `pnpm sync:upstream`.
 - The page of a link logs its route and never the code; `/forgot` answers the same for every name.
 - Every change to what an account may do, its status or its credentials raises `security_version` in the same transaction and writes an audit row. Never credentials, a code, a token or an address in a row.

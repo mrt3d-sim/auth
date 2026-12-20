@@ -149,9 +149,10 @@ async fn changes_the_name_the_credentials_and_the_sessions_of_oneself() {
     assert_eq!(phone.sign_in("edi", RIGHT).await.status, 401);
     assert_eq!(phone.sign_in("edi", NEW).await.status, 303);
 
+    let answer = laptop.post("/account/sessions", &[]).await;
     assert_eq!(
-        laptop.post("/account/sessions", &[]).await.location(),
-        "/account?done=sessions"
+        laptop.get(answer.location()).await.location(),
+        format!("{ORIGIN}/account?done=sessions")
     );
     let page = laptop.get("/account").await.text;
     assert!(

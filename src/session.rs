@@ -7,9 +7,10 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
+    App, access,
     accounts::{Person, person},
     audit,
-    limit::Limiter,
+    events::Event,
 };
 
 /// 12 hours without a refresh, or 7 days in any case. `s` is `auth.sessions`.
@@ -135,11 +136,7 @@ pub enum Refreshed {
 }
 
 /// Exchanges a refresh token for the next one.
-pub async fn refresh(
-    pool: &PgPool,
-    limiter: &Limiter,
-    token: &str,
-) -> Result<Refreshed, sqlx::Error> {
+pub async fn refresh(app: &App, token: &str) -> Result<Refreshed, sqlx::Error> {
     #[derive(sqlx::FromRow)]
     struct Found {
         id: Uuid,
@@ -150,7 +147,7 @@ pub async fn refresh(
     }
 
     let hash = sha256(token);
-    let mut tx = pool.begin().await?;
+    let mut tx = app.pool.begin().await?;
     // The lock makes two tabs wait for each other, and for a sign-out.
     let found: Option<Found> = sqlx::query_as(concat!(
         "SELECT s.id, s.user_id, s.expires_at, ",
@@ -163,25 +160,15 @@ pub async fn refresh(
     .fetch_optional(&mut *tx)
     .await?;
     let id = found.as_ref().map(|found| found.id.to_string());
-    if !limiter.take_refresh(id.as_deref()) {
+    if !app.limiter.take_refresh(id.as_deref()) {
         return Ok(Refreshed::Limited);
     }
     let Some(found) = found.filter(|found| found.alive) else {
         return Ok(Refreshed::Ended);
     };
     if found.reused {
-        sqlx::query(
-            "UPDATE auth.sessions SET revoked_at = now(), revoke_reason = 'reuse' WHERE id = $1",
-        )
-        .bind(found.id)
-        .execute(&mut *tx)
-        .await?;
-        // Who sent it is not known: the person, or somebody with a copy.
-        let target = id.as_deref().map(|id| ("session", id));
-        let detail = json!({ "user_id": found.user_id });
-        audit::record(&mut tx, None, "session.reused", target, detail).await?;
-        tx.commit().await?;
-        tracing::warn!(user = %found.user_id, "a refresh token came back, so its session ended");
+        tx.rollback().await?;
+        end_copied(app, found.user_id, found.id).await?;
         return Ok(Refreshed::Ended);
     }
     let person: Option<Person> = sqlx::query_as(concat!(
@@ -213,6 +200,25 @@ pub async fn refresh(
         refresh,
         person,
     })))
+}
+
+/// Ends a session that somebody has a copy of. In a transaction of its own, because a change of an account locks it
+/// before its sessions.
+async fn end_copied(app: &App, user_id: Uuid, session: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = access::begin(&app.pool).await?;
+    let which = Which::One(session);
+    let Some((_, event)) = end_from_outside(&mut tx, user_id, which, "reuse").await? else {
+        return Ok(());
+    };
+    // Who sent it is not known: the person, or somebody with a copy.
+    let target = session.to_string();
+    let target = Some(("session", target.as_str()));
+    let detail = json!({ "user_id": user_id });
+    audit::record(&mut tx, None, "session.reused", target, detail).await?;
+    tx.commit().await?;
+    app.events.send(&[event]);
+    tracing::warn!(user = %user_id, "a refresh token came back, so its session ended");
+    Ok(())
 }
 
 /// The person of a session that has not ended.
@@ -303,6 +309,34 @@ pub async fn revoke(
     .execute(db)
     .await?;
     Ok(done.rows_affected())
+}
+
+/// Ends sessions because somebody else may hold their tokens: how many, and what the other services have to know. `None`:
+/// there was none to end. Sessions that stay get a token of the new version with their next refresh. Within
+/// `access::begin`.
+pub async fn end_from_outside(
+    db: &mut PgConnection,
+    user_id: Uuid,
+    which: Which,
+    reason: &str,
+) -> Result<Option<(u64, Event)>, sqlx::Error> {
+    sqlx::query("SELECT FROM auth.users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .execute(&mut *db)
+        .await?;
+    let ended = revoke(db, user_id, which, reason).await?;
+    if ended == 0 {
+        return Ok(None);
+    }
+    let version = sqlx::query_scalar(
+        "UPDATE auth.users SET security_version = security_version + 1, updated_at = now()
+          WHERE id = $1 RETURNING security_version",
+    )
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    let event = Event::new("user.sessions_ended", user_id, version);
+    Ok(Some((ended, event)))
 }
 
 /// Ends the session of either token. Nothing happens when it has ended already.

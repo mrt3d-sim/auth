@@ -7,9 +7,9 @@ use std::{env, io::Write, process::Stdio, time::Duration, time::Instant};
 use auth::{
     App, accounts,
     proto::{
-        DeleteUserRequest, DisableUserRequest, EnableUserRequest, RolePermissionChange,
-        SetUserRolesRequest, UpdateRolePermissionsRequest, role_service_client::RoleServiceClient,
-        user_service_client::UserServiceClient,
+        DeleteUserRequest, DisableUserRequest, EnableUserRequest, RevokeUserSessionsRequest,
+        RolePermissionChange, SetUserRolesRequest, UpdateRolePermissionsRequest,
+        role_service_client::RoleServiceClient, user_service_client::UserServiceClient,
     },
 };
 use axum::Router;
@@ -358,6 +358,93 @@ async fn every_change_of_credentials_is_told_and_its_browser_goes_on() {
     assert!(schema.is_valid(&payload), "{payload}");
     assert_eq!(payload["security_version"], 8);
     assert_eq!(browser.state().await, "signed_out");
+    log.take();
+    db.drop().await;
+}
+
+/// From outside: by an administrator, from another browser, and because a refresh token came back. Plain signing out tells
+/// nobody, and a browser that stays signed in goes on.
+#[tokio::test]
+async fn sessions_that_end_from_outside_are_told() {
+    let Some(url) = broker() else { return };
+    let Some(contract) = openapi() else { return };
+    let Some((db, pool)) = TestDb::with_accounts("events_sessions").await else {
+        return;
+    };
+    let schema = event_schema(&contract);
+    let consumer = Consumer::start(&url).await;
+    let (log, _guard) = Log::start();
+    let app = app(&pool, &[("AUTH_AMQP_URL", &url)]);
+    log.wait_for("connected to RabbitMQ").await;
+    let edi = id_of(&pool, "edi").await;
+    let mut owner = Owner::of(&app).await;
+    let browser = async || {
+        let mut browser = Browser::new(&auth::router(app.clone()));
+        browser.sign_in("edi", RIGHT).await.location();
+        browser
+    };
+    let session = |browser: &Browser| {
+        let claims = app.keys.verifier.verify(browser.cookie("mrt3d_access"));
+        claims.unwrap().sid.to_string()
+    };
+    let told = async |version: i32| {
+        let (key, payload) = consumer.take(&[&edi], 1).await.remove(0);
+        assert_eq!(key, "user.sessions_ended");
+        assert!(schema.is_valid(&payload), "{payload}");
+        assert_eq!(payload["security_version"], version);
+        let stored = "SELECT security_version::text FROM auth.users WHERE login = 'edi'";
+        assert_eq!(texts(&pool, stored).await, [version.to_string()]);
+    };
+    let revoke = |session_id: String| RevokeUserSessionsRequest {
+        user_id: edi.clone(),
+        session_id,
+    };
+
+    let (mut laptop, mut phone, mut gone) = (browser().await, browser().await, browser().await);
+    gone.post("/v1/session/sign-out", &[]).await.location();
+
+    // One session, and then the same again, which ends nothing.
+    for ended in [1, 0] {
+        let request = owner.with(revoke(session(&phone)));
+        let answer = owner.users.revoke_user_sessions(request).await.unwrap();
+        assert_eq!(answer.into_inner().revoked, ended);
+    }
+    told(2).await;
+    assert_eq!(phone.state().await, "signed_out");
+    assert_eq!(laptop.state().await, "expired");
+    assert_eq!(laptop.refresh().await, 204);
+    assert_eq!(laptop.state().await, "signed_in");
+
+    // On the account page. This browser comes back with a token of the new version.
+    let mut phone = browser().await;
+    let to = laptop.post("/account/sessions", &[]).await;
+    let to = laptop.get(to.location()).await.location().to_owned();
+    assert_eq!(to, format!("{ORIGIN}/account?done=sessions"));
+    told(3).await;
+    assert_eq!(laptop.state().await, "signed_in");
+    assert_eq!(phone.state().await, "signed_out");
+
+    // A copy of a token that was used a while ago.
+    let mut copies = [laptop.clone(), laptop.clone()];
+    let mut phone = browser().await;
+    assert_eq!(laptop.refresh().await, 204);
+    run(
+        &pool,
+        "UPDATE auth.refresh_tokens SET used_at = used_at - interval '11 seconds'",
+    )
+    .await
+    .unwrap();
+    let [first, second] = &mut copies;
+    assert_eq!(tokio::join!(first.refresh(), second.refresh()), (401, 401));
+    told(4).await;
+    assert_eq!(laptop.state().await, "signed_out");
+    assert_eq!(phone.refresh().await, 204);
+    assert_eq!(phone.state().await, "signed_in");
+
+    let request = owner.with(revoke(String::new()));
+    owner.users.revoke_user_sessions(request).await.unwrap();
+    told(5).await;
+    assert_eq!(phone.state().await, "signed_out");
     log.take();
     db.drop().await;
 }

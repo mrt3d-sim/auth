@@ -170,7 +170,7 @@ pub fn with_session(app: &App, session: &Session, mut response: Response) -> Opt
 /// `None`: the database does not answer.
 async fn exchange(app: &App, headers: &HeaderMap) -> Option<Refreshed> {
     match cookies::read(headers, cookies::refresh_name(&app.config)) {
-        Some(token) => answer(session::refresh(&app.pool, &app.limiter, token)).await,
+        Some(token) => answer(session::refresh(app, token)).await,
         None => Some(Refreshed::Ended),
     }
 }
