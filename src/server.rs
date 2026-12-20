@@ -11,7 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use sqlx::{PgPool, migrate::MigrateError};
+use sqlx::{PgPool, SqlSafeStr, migrate::MigrateError};
 use tokio::time::timeout;
 use tonic::{Status, service::Routes};
 
@@ -42,8 +42,19 @@ pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Runs the embedded migrations. The database is shared, so SQLx's own table lives in `auth` too.
 pub async fn migrate(pool: &PgPool) -> Result<(), MigrateError> {
     let mut migrator = sqlx::migrate!();
-    migrator.create_schema("auth");
     migrator.dangerous_set_table_name("auth._sqlx_migrations");
+    let there = sqlx::query_scalar("SELECT to_regnamespace('auth') IS NOT NULL");
+    if there.fetch_one(pool).await? {
+        // Version 1 only makes the schema, and PostgreSQL refuses even `IF NOT EXISTS` to a role that may make none.
+        // The checksum stays that of the file.
+        for migration in migrator.migrations.to_mut() {
+            if migration.version == 1 {
+                migration.sql = "".into_sql_str();
+            }
+        }
+    } else {
+        migrator.create_schema("auth");
+    }
     migrator.run(pool).await
 }
 

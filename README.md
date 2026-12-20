@@ -23,7 +23,9 @@ How it fits:
   person who acts, and `auth` applies the rules itself: nobody gives a right they do not hold.
 - When the rights or the credentials of an account change, or its sessions are ended from outside, `auth` says so on RabbitMQ (exchange `mrt3d.auth`), so a token from before stops counting within
   about a second. Without RabbitMQ the 10 minutes of a token are the limit.
-- It shares a PostgreSQL database with them, but keeps everything in its own schema `auth`.
+- It shares a PostgreSQL database with them, but keeps everything in its own schema `auth`. A role that owns this schema and may
+  create no other is enough; when the schema is missing, the role must be able to make it. In RabbitMQ it needs only the rights
+  to configure and write `mrt3d.auth`.
 - When it is down, nobody signs in and the controls stop within 10 minutes. The simulation and the views go on.
 
 ## Status

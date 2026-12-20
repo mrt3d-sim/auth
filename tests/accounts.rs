@@ -91,6 +91,55 @@ async fn migrations_run_twice_and_seed_roles_and_permissions() {
     db.drop().await;
 }
 
+/// In the stack a role of its own runs the service: it has the schema `auth` and may make no other.
+#[tokio::test]
+async fn a_role_that_may_make_no_schema_runs_everything() {
+    let Some(db) = TestDb::create("restricted").await else {
+        return;
+    };
+    const ROLE: &str = "auth_test_restricted";
+    let admin = db.pool().await;
+    let _ = run(&admin, &format!("CREATE ROLE {ROLE} LOGIN")).await;
+    run(&admin, &format!("CREATE SCHEMA auth AUTHORIZATION {ROLE}"))
+        .await
+        .unwrap();
+    let pool = PgPool::connect_with(db.options.clone().username(ROLE))
+        .await
+        .unwrap();
+    let refused = run(&pool, "CREATE SCHEMA IF NOT EXISTS auth").await;
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("permission denied")
+    );
+
+    for _start in 0..2 {
+        auth::migrate(&pool).await.unwrap();
+    }
+    // The checksums are those of the files, so the version before starts as well.
+    sqlx::migrate!()
+        .dangerous_set_table_name("auth._sqlx_migrations")
+        .run(&admin)
+        .await
+        .unwrap();
+    auth::migrate(&admin).await.unwrap();
+
+    add(&pool, "dida", &["owner"]).await.unwrap();
+    let mut browser = Browser::new(&router(&pool));
+    browser.sign_in("dida", RIGHT).await.location();
+    assert_eq!(browser.refresh().await, 204);
+    assert_eq!(browser.get("/account").await.status, 200);
+    let owners = "SELECT DISTINCT tableowner::text FROM pg_tables WHERE schemaname = 'auth'";
+    assert_eq!(texts(&admin, owners).await, [ROLE]);
+    pool.close().await;
+    run(&admin, &format!("DROP OWNED BY {ROLE} CASCADE"))
+        .await
+        .unwrap();
+    run(&admin, &format!("DROP ROLE {ROLE}")).await.unwrap();
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn the_audit_log_only_grows() {
     let Some((db, pool)) = TestDb::with_accounts("audit").await else {
