@@ -118,6 +118,9 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm sync:upstream --check
       - run: pnpm exec playwright install --with-deps chromium webkit
+      # Every container gets an interface with an IPv6 address of its own, and Chromium ends what it is loading when one
+      # appears (ERR_NETWORK_CHANGED), so new interfaces get none.
+      - run: sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
       - run: pnpm e2e
 
   publish:
