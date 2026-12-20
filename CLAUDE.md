@@ -80,10 +80,10 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 - README and other docs carry "Concept/demo — not an official MRT Jakarta product. All operational data is simulated." (decision 204).
 - Actions in CI are pinned by commit SHA with a version comment.
 - Conventional Commits (`feat(scope):`, `fix:`, `chore:`, `docs:`), subject under 72 characters, one logical change per commit, no `Co-Authored-By`.
-- Public repo; no deploy, no hosting. CI publishes each green commit on `main` to GHCR (decision 310).
+- Public repo. CI publishes each green commit on `main` to GHCR (decision 310); the hosted stack is in `platform/deploy` (ADR 0015).
 
 ## Requirements
 
 Owned (PRD `AUTH-*`): AUTH-01 to AUTH-09 are done, and the part of AUTH-10 that publishes.
 
-Applicable NFRs: NFR-09 (Indonesian and English), NFR-10 (disclaimer), NFR-13 (no credentials), NFR-14 (public, no hosting), NFR-15 (contract-first), NFR-16 (languages), NFR-17 (runs standalone), NFR-18 (CI: lint, tests, check-secrets), NFR-22 (accessibility).
+Applicable NFRs: NFR-09 (Indonesian and English), NFR-10 (disclaimer), NFR-13 (no credentials), NFR-14 (public, hosted), NFR-15 (contract-first), NFR-16 (languages), NFR-17 (runs standalone), NFR-18 (CI: lint, tests, check-secrets), NFR-22 (accessibility).

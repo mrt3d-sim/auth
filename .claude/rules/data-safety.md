@@ -7,4 +7,4 @@
 - No network addresses are stored anywhere (decision 234).
 - No MRT Jakarta brand colours, fonts or imitation on the pages, and no text that claims to be official.
 - Disclaimer: every page shows the disclaimer bar (NFR-10, text unchanged); README and other docs carry "Concept/demo — not an official MRT Jakarta product. All operational data is simulated." (decision 204).
-- Public repo; no deploy, no hosting.
+- Public repo, and its image is public too.
