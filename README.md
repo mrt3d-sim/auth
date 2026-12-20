@@ -190,7 +190,7 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | Database hangs | Every answer within about 2 s |
 | Google does not answer | The person gets a sentence after 3 s, at most 8 s; every other way to sign in works |
 | Google settings removed | Accounts with Google alone cannot sign in; give them a set-up link or use the command line |
-| Mail server not there | The call works and answers `email_sent: false`; the log says why, without the address |
+| Mail server not there | The call works and answers `email_sent: false`, at once or, when the server is silent, after 8 s; the log says why, without the address. Only the admin waits for mail (gRPC `CreateUser`, `CreateSetupLink` and `CreateInvitation`), a page never does |
 | RabbitMQ not there | Nothing waits for it. One warning, a new try every 5 s, and the events until then are lost |
 | SIGTERM or SIGINT | Finishes open requests for up to 5 s, then exits with code 0 |
 

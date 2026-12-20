@@ -73,7 +73,7 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 - Every action on a page is a form or a link that works without JavaScript; `menu.js` only adds comfort. A refused form comes back with what was typed, except the credentials.
 - UI texts are in `src/i18n/id.json` and `en.json`, both in every page; tests find a missing or unused key. Every page extends `templates/base.html`, which has the header, the language, theme and account menus and the disclaimer bar (NFR-10, text unchanged).
 - `public/tokens.css` is a copy of `platform/design/tokens.css`; never edit it here.
-- `/healthz` never asks the database; every other endpoint answers within about 2 s, the two for Google within 10 s.
+- `/healthz` never asks the database; every other endpoint answers within about 2 s, the two for Google within 10 s, and the gRPC calls that send mail (`CreateUser`, `CreateSetupLink`, `CreateInvitation`) within 10 s: 2 for the database, then 8 for the mail server.
 - Google never makes an account, and only `sub` is stored. Tests and CI never ask Google and have no real client; the mock providers are
   `tests/common/provider.rs` and `e2e/provider.ts`. The HTTP client blocks: call it only through `Google::away`.
 - Logs: `ts`, `level`, `service`, `msg`, `request_id` (ADR 0012); every 5xx logs its cause. A command logs to stderr, its answer is on stdout.

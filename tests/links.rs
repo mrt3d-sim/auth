@@ -25,6 +25,11 @@ use common::{
 };
 use serde_json::Value;
 use sqlx::PgPool;
+use tokio::{
+    io::copy_bidirectional,
+    net::{self, TcpListener},
+    sync::mpsc,
+};
 use tonic::Request;
 
 /// Chosen on a page. The text "hunter2" must not reach the log.
@@ -451,12 +456,13 @@ async fn a_mail_server_in_trouble_fails_no_call() {
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     for (address, login) in [(closed, "nia"), (silent.local_addr().unwrap(), "nuri")] {
         let (log, _guard) = Log::start();
-        // Four times the second that a call waits for a mail server.
+        // Three times the 8 s that a call waits for a mail server. One that refuses is not waited for.
         let mail = [("AUTH_SMTP_URL", &*format!("smtp://{address}"))];
-        let app = app_with_patience(&pool, &mail, 4);
+        let app = app_with_patience(&pool, &mail, 3);
+        let limit = Duration::from_secs(if address == closed { 20 } else { 40 });
         let start = Instant::now();
         let invited = invite(&app, &format!("{login}@example.org"), login).await;
-        assert!(!invited.email_sent && start.elapsed() < Duration::from_secs(9));
+        assert!(!invited.email_sent && start.elapsed() < limit);
         let mut browser = Browser::new(&auth::router(app));
         assert_eq!(browser.get(path(&invited.accept_url)).await.status, 200);
         let lines = serde_json::to_string(&log.take()).unwrap();
@@ -465,6 +471,54 @@ async fn a_mail_server_in_trouble_fails_no_call() {
             "{lines}"
         );
     }
+    db.drop().await;
+}
+
+/// A mail server that is far away, or on a busy machine, needs longer than the database may.
+#[tokio::test]
+async fn a_slow_mail_server_gets_the_message_and_holds_up_nobody_else() {
+    let Some((smtp, mailpit)) = mail_server() else {
+        return;
+    };
+    let Some((db, pool, _)) = start("slow_mail").await else {
+        return;
+    };
+    let edi = "UPDATE auth.users SET email = 'edi@example.org' WHERE login = 'edi'";
+    run(&pool, edi).await.unwrap();
+    let slow = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("smtp://{}", slow.local_addr().unwrap());
+    let (asked, mut is_asked) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let (mut client, _) = slow.accept().await.unwrap();
+            let mut server = net::TcpStream::connect(smtp.strip_prefix("smtp://").unwrap())
+                .await
+                .unwrap();
+            asked.send(()).unwrap();
+            // With a patience of 3: more than the 6 s for the database.
+            tokio::time::sleep(Duration::from_secs(7)).await;
+            let _ = copy_bidirectional(&mut client, &mut server).await;
+        }
+    });
+    let app = app_with_patience(&pool, &[("AUTH_SMTP_URL", &url)], 3);
+
+    let nia = fresh("nia");
+    let start = Instant::now();
+    let (invited, others) = tokio::join!(
+        async {
+            let invited = invite(&app, &nia, "nia").await;
+            (invited.email_sent, start.elapsed())
+        },
+        async {
+            is_asked.recv().await.unwrap();
+            // Changes run one after the other, and `otto` has no address.
+            setup_link(&app, "otto").await;
+            start.elapsed()
+        }
+    );
+    assert!(invited.0 && others < invited.1, "{invited:?} {others:?}");
+    messages(&mailpit, &nia, 1).await;
+    assert!(setup_link(&app, "edi").await.email_sent);
     db.drop().await;
 }
 

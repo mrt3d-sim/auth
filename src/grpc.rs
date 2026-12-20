@@ -23,6 +23,7 @@ use crate::{
         invitation_service_server::InvitationService, role_service_server::RoleService,
         user_service_server::UserService, *,
     },
+    server::MAILS,
     session,
 };
 
@@ -251,10 +252,14 @@ impl From<audit::Event> for AuditEvent {
     }
 }
 
-/// Whether the mail server took the link. After the commit, so a message never names a link that does not exist.
+/// Whether the mail server took the link. After the commit, so a message never names a link that does not exist, and the
+/// last step of a call, because the limit for the database ends here.
 async fn mailed(app: &App, to: Option<&str>, letter: &Letter<'_>) -> bool {
     match (&app.config.mailer, to) {
-        (Some(mailer), Some(to)) => mailer.send(to, letter, IN_A_CALL * app.patience).await,
+        (Some(mailer), Some(to)) => {
+            MAILS.with(|mails| mails.set(true));
+            mailer.send(to, letter, IN_A_CALL * app.patience).await
+        }
         _ => false,
     }
 }

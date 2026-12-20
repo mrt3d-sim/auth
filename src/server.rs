@@ -1,6 +1,6 @@
 //! The router and what its handlers share.
 
-use std::{sync::Arc, time::Duration};
+use std::{cell::Cell, pin::pin, sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json, Router,
@@ -108,14 +108,25 @@ pub fn grpc(app: App) -> Router {
         .layer(middleware::from_fn(log::given_request_id))
 }
 
+tokio::task_local! {
+    /// Whether this call is done with the database and waits for the mail server, which has a limit of its own.
+    pub static MAILS: Cell<bool>;
+}
+
 /// Middleware: no call waits longer for the database than a page does.
 async fn grpc_in_time(State(app): State<App>, request: Request, next: Next) -> Response {
-    timeout(ANSWER_TIMEOUT * app.patience, next.run(request))
-        .await
-        .unwrap_or_else(|_| {
-            tracing::error!(error = "no answer in time", "a gRPC call was given up");
-            Status::unavailable("the database does not answer").into_http()
-        })
+    let in_time = async {
+        let mut answer = pin!(next.run(request));
+        match timeout(ANSWER_TIMEOUT * app.patience, &mut answer).await {
+            Ok(answer) => answer,
+            Err(_) if MAILS.with(Cell::get) => answer.await,
+            Err(_) => {
+                tracing::error!(error = "no answer in time", "a gRPC call was given up");
+                Status::unavailable("the database does not answer").into_http()
+            }
+        }
+    };
+    MAILS.scope(Cell::new(false), in_time).await
 }
 
 pub fn router(app: App) -> Router {
