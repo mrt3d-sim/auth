@@ -16,7 +16,7 @@ review are by the owner; most of the code was written with AI coding agents (Cla
 
 ![The sign-in page in the light theme: on the left the MRT3D Sim mark, one line about the project, a still of the station and the disclaimer; on the right the form, the button to sign in with Google, a link for forgotten credentials, and the note that accounts are made by an owner or by invitation](docs/media/sign-in.png)
 
-<img src="docs/media/account.png" width="260" alt="The account page on a phone in the dark theme: username, display name and the form for an e-mail address">
+<img src="docs/media/account.png" width="260" alt="The account page on a phone in the dark theme: username, display name, and the picture with the form to upload another">
 
 How it fits:
 
