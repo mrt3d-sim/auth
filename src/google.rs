@@ -263,7 +263,12 @@ impl Google {
 
     /// The bytes of a profile picture, from Google's picture host or from the provider itself, never from elsewhere.
     pub async fn picture(self: &Arc<Self>, address: &str) -> Result<Vec<u8>, String> {
-        let url = Url::parse(address).map_err(|_| "the picture has no address")?;
+        // Google sends a 96 px picture; the same address with `s256` is one of 256 px.
+        let address = match address.strip_suffix("=s96-c") {
+            Some(start) => format!("{start}=s256-c"),
+            None => address.to_owned(),
+        };
+        let url = Url::parse(&address).map_err(|_| "the picture has no address")?;
         if !self.may_fetch(&url) {
             return Err("the picture is on another host".into());
         }
