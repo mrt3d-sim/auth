@@ -382,11 +382,14 @@ html[lang='en'] .lang-button [data-for='id'],
 
 .picture {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
   align-items: flex-start;
 }
 
+/* Below the picture on a phone, beside it where there is room. */
 .picture > div {
+  flex: 1 1 15rem;
   min-width: 0;
 }
 
