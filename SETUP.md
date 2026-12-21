@@ -105,7 +105,8 @@ bash ../platform/scripts/check-secrets.sh .
 Everything else works without it, and no test needs it. To switch it on:
 
 1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), open your own project and fill in the consent
-   screen. It needs no scopes beyond `openid` and `email`. While it is in testing, add every Google account that may sign in as
+   screen. Under Data Access it needs `openid`, `.../auth/userinfo.email` and `.../auth/userinfo.profile` (the last one for
+   the profile picture; all three are non-sensitive). While it is in testing, add every Google account that may sign in as
    a test user.
 2. Create an OAuth client of the type "Web application". Authorized redirect URI, exactly:
    `http://localhost:8083/google/callback`. When hosted, it is the value of `AUTH_PUBLIC_ORIGIN` followed by

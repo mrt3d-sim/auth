@@ -36,6 +36,7 @@ Full stack: `make up` from `../platform`.
 | `server.rs` | Router, origin check, `no-store`, `App`, `answer` (2 s limit and log for every query) |
 | `pages.rs`, `templates/` | The pages and the sign-in form; `render` sets CSP and language |
 | `link_pages.rs`, `account_page.rs` | Invitations, set-up links and `/forgot`; `/account` and `/account/confirm/{code}` |
+| `avatars.rs` | Pictures: re-encoding (PNG, JPEG, WebP in; a JPEG of 256 px out), storing and `/avatars/{file}` |
 | `google.rs`, `google_pages.rs` | The provider, the ID token and the flow cookie; `/google/start`, `/google/callback` and unlinking |
 | `grpc.rs`, `proto.rs`, `proto/` | The 25 calls: they translate between messages and `accounts/`, nothing more |
 | `access.rs` | The rules, each once: `Actor` (who acts), `Change` (a change with its audit rows and events), `Reason` |
@@ -74,7 +75,9 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 - UI texts are in `src/i18n/id.json` and `en.json`, both in every page; tests find a missing or unused key. Every page extends `templates/base.html`, which has the header, the language, theme and account menus and the disclaimer bar (NFR-10, text unchanged).
 - `public/tokens.css` is a copy of `platform/design/tokens.css`; never edit it here.
 - `/healthz` never asks the database; every other endpoint answers within about 2 s, the two for Google within 10 s, and the gRPC calls that send mail (`CreateUser`, `CreateSetupLink`, `CreateInvitation`) within 10 s: 2 for the database, then 8 for the mail server. `POST /account/email` within about 12 s: 2 for the database, 8 for the mail server, 2 to take the address back.
-- Google never makes an account, and only `sub` is stored. Tests and CI never ask Google and have no real client; the mock providers are
+- Google never makes an account, and only `sub` is stored, and the picture after `auth` re-encoded it: it is fetched only from
+  `*.googleusercontent.com` (or the provider itself), in the background, and a failure never stops a sign-in. No page or app loads
+  anything from Google. Tests and CI never ask Google and have no real client; the mock providers are
   `tests/common/provider.rs` and `e2e/provider.ts`. The HTTP client blocks: call it only through `Google::away`.
 - Logs: `ts`, `level`, `service`, `msg`, `request_id` (ADR 0012); every 5xx logs its cause. A command logs to stderr, its answer is on stdout.
 - README and other docs carry "Concept/demo — not an official MRT Jakarta product. All operational data is simulated." (decision 204).
