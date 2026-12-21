@@ -647,6 +647,55 @@ html.js .reveal-field > .input {
   background: color-mix(in oklab, var(--accent), var(--text) 24%);
 }
 
+/* Google's sign-in branding guidelines: their light and dark button, 40px high, 12px each side, 10px from the mark to the words. */
+.btn-google {
+  --google-fill: #FFFFFF;
+  --google-stroke: #747775;
+  --google-text: #1F1F1F;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-color: var(--google-stroke);
+  background: var(--google-fill);
+  color: var(--google-text);
+}
+
+:root[data-theme='dark'] .btn-google {
+  --google-fill: #131314;
+  --google-stroke: #8E918F;
+  --google-text: #E3E3E3;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .btn-google {
+    --google-fill: #131314;
+    --google-stroke: #8E918F;
+    --google-text: #E3E3E3;
+  }
+}
+
+.btn-google:hover {
+  background: color-mix(in srgb, var(--google-fill), var(--google-text) 8%);
+}
+
+.btn-google:active {
+  background: color-mix(in srgb, var(--google-fill), var(--google-text) 12%);
+}
+
+.google-mark {
+  flex: none;
+}
+
+/* Undoing something: our own outline in the colour of a loss, never Google's button. */
+.btn-danger {
+  border-color: var(--crit-signal);
+  color: var(--crit-text);
+}
+
+.btn-danger:hover {
+  background: var(--crit-tint);
+}
+
 .sign-in {
   margin-left: var(--space-1);
   padding-inline: var(--space-3);

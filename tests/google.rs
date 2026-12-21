@@ -115,6 +115,8 @@ async fn a_linked_account_signs_in_and_a_way_back_works_once() {
     let mut browser = Browser::new(&auth::router(app));
     let page = browser.get("/sign-in").await;
     assert!(page.text.contains("Masuk dengan Google"));
+    // Google's own button: its "G" in its colours, beside the words.
+    assert!(page.text.contains(r#"<button class="btn btn-google" name="intent" value="sign_in"><svg class="google-mark" width="20""#));
     let policy = page.header("content-security-policy");
     let form = format!("http://localhost:5174 {}; frame", provider.issuer());
     assert!(policy.contains(&form), "{policy}");
@@ -426,6 +428,12 @@ async fn the_credentials_of_an_open_session_link_and_unlink() {
     assert_eq!(texts(&pool, version).await, ["1"]);
     let page = laptop.get("/account").await.text;
     assert!(page.contains("Hubungkan akun Google"), "{page}");
+    assert!(
+        page.contains(
+            r#"class="btn btn-google" name="intent" value="link"><svg class="google-mark""#
+        ),
+        "{page}"
+    );
 
     // By way of a new access token, because the version went up; both browsers stay signed in.
     let answer = link(&mut laptop, &provider, EDI).await;
@@ -436,6 +444,11 @@ async fn the_credentials_of_an_open_session_link_and_unlink() {
     assert_eq!(to, format!("{ORIGIN}{expected}"));
     let page = laptop.get(expected).await.text;
     assert!(page.contains("Akun Google terhubung.") && page.contains("Putuskan akun Google"));
+    // Undoing it does not look like Google's button.
+    assert!(
+        page.contains(r#"<button class="btn btn-danger"><svg class="google-mark" width="16""#),
+        "{page}"
+    );
     assert_eq!(texts(&pool, version).await, ["2"]);
     assert_eq!(phone.state().await, "expired");
     assert_eq!(phone.refresh().await, 204);

@@ -16,7 +16,7 @@
   {% if google %}
   <form class="other-way" method="post" action="/google/start">
     {% if let Some(return_to) = return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
-    <button class="btn" name="intent" value="sign_in">{{ i18n::tr("google.sign_in") }}</button>
+    <button class="btn btn-google" name="intent" value="sign_in">{{ icons::google(20) }}{{ i18n::tr("google.sign_in") }}</button>
   </form>
   {% endif %}
   <p class="foot"><a href="{{ forgot }}">{{ i18n::tr("sign_in.forgot") }}</a></p>

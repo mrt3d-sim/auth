@@ -81,7 +81,7 @@
     {% else if google && user.google_linked %}
     <form method="post" action="/google/start">
       <input type="hidden" name="return_to" value="{{ again }}">
-      <button class="btn" name="intent" value="sign_in">{{ i18n::tr("google.again") }}</button>
+      <button class="btn btn-google" name="intent" value="sign_in">{{ icons::google(20) }}{{ i18n::tr("google.again") }}</button>
     </form>
     {% endif %}
   </section>
@@ -94,14 +94,14 @@
     <form method="post" action="/google/start">
       {% call back_field(return_to) %}{% endcall %}
       {% call current_field("current_to_link", user.person.login) %}{% endcall %}
-      <button class="btn" name="intent" value="link">{{ i18n::tr("google.link") }}</button>
+      <button class="btn btn-google" name="intent" value="link">{{ icons::google(20) }}{{ i18n::tr("google.link") }}</button>
     </form>
     {% else if user.credentials_set %}
     <p class="muted">{{ i18n::tr("google.linked") }}</p>
     <form method="post" action="/account/google/unlink">
       {% call back_field(return_to) %}{% endcall %}
       {% call current_field("current_to_unlink", user.person.login) %}{% endcall %}
-      <button class="btn">{{ i18n::tr("google.unlink") }}</button>
+      <button class="btn btn-danger">{{ icons::google(16) }}{{ i18n::tr("google.unlink") }}</button>
     </form>
     {% else %}
     <p class="muted">{{ i18n::tr("google.only") }}</p>

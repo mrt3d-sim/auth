@@ -20,7 +20,7 @@
     {% if let Some(code) = google %}
     {# In the same form, so that a name that was typed goes along. #}
     <input type="hidden" name="code" value="{{ code }}">
-    <button class="btn" name="intent" value="{{ kind }}" formaction="/google/start" formnovalidate>{{ i18n::tr("google.sign_in") }}</button>
+    <button class="btn btn-google" name="intent" value="{{ kind }}" formaction="/google/start" formnovalidate>{{ icons::google(20) }}{{ i18n::tr("google.sign_in") }}</button>
     {% endif %}
   </form>
   {% if email.is_none() %}<p class="muted foot">{{ i18n::tr("setup.note") }}{% if other_way %} {{ i18n::tr("setup.other_way") }}{% endif %}</p>{% endif %}
