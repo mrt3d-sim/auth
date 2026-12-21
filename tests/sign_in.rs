@@ -354,6 +354,22 @@ async fn pages_have_safe_headers_and_a_new_nonce_each_time() {
 }
 
 #[tokio::test]
+async fn pages_without_an_account_show_the_project_from_this_service() {
+    let mut browser = Browser::new(&router(&unreachable_pool()));
+    for path in ["/sign-in", "/forgot", "/signed-out", "/nope"] {
+        let page = browser.get(path).await.text;
+        assert!(page.contains(r#"class="brand-side""#), "{path}");
+        assert!(page.contains(r#"src="/assets/station.jpg""#), "{path}");
+        assert!(page.contains("Simulasi Stasiun 3D"), "{path}");
+    }
+    let still = browser.get("/assets/station.jpg").await;
+    assert_eq!(
+        (still.status, still.header("content-type")),
+        (200, "image/jpeg")
+    );
+}
+
+#[tokio::test]
 async fn language_and_return_address_survive_without_scripts() {
     let mut browser = Browser::new(&router(&unreachable_pool()));
     const SENT: &str = "return_to=http%3A%2F%2Flocalhost%3A5174%2F%3Fa%3Db%26c%3Dd";

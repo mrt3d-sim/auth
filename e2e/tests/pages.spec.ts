@@ -151,12 +151,16 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   const press = async (...keys: string[]): Promise<void> => {
     for (const key of keys) await page.keyboard.press(key);
   };
+  // From 900 px the big mark of the brand side stands for the one in the header.
+  const wide = (page.viewportSize()?.width ?? 0) >= 900;
   await page.goto('/sign-in');
   await expect(page.locator('#login')).toBeFocused();
   await page.locator('.skip-link').focus();
   await press('Tab');
-  await expect(page.locator('.brand')).toBeFocused();
-  await press('Tab');
+  if (!wide) {
+    await expect(page.locator('.brand')).toBeFocused();
+    await press('Tab');
+  }
   await expect(page.locator('.lang-button')).toBeFocused();
   await press('Tab');
   await expect(page.locator('.theme-button')).toBeFocused();
@@ -168,6 +172,10 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   await expect(page.locator('.theme-button')).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.theme-button')).toBeFocused();
   await press('Tab');
+  if (wide) {
+    await expect(page.locator('.brand-big')).toBeFocused();
+    await press('Tab');
+  }
   await expect(page.locator('#login')).toBeFocused();
   await page.keyboard.type('owner');
   await press('Tab');

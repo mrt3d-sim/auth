@@ -1,7 +1,6 @@
-{% extends "base.html" %}
+{% extends "split.html" %}
 {% import "controls.html" as controls %}
-{% block main %}
-<div class="card">
+{% block card %}
   <h1>{{ i18n::tr("sign_in.title") }}</h1>
   <p class="muted">{{ i18n::tr("sign_in.intro") }}</p>
   {% include "problem.html" %}
@@ -21,5 +20,4 @@
   {% endif %}
   <p class="foot"><a href="{{ forgot }}">{{ i18n::tr("sign_in.forgot") }}</a></p>
   <p class="muted note">{{ i18n::tr("sign_in.accounts") }}</p>
-</div>
 {% endblock %}

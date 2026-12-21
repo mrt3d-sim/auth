@@ -1,6 +1,5 @@
-{% extends "base.html" %}
-{% block main %}
-<div class="card">
+{% extends "split.html" %}
+{% block card %}
   <h1>{{ i18n::tr(format!("{}.title", self.kind)) }}</h1>
   <p class="muted">{{ i18n::tr(format!("{}.intro", self.kind)) }}</p>
   {% include "problem.html" %}
@@ -24,5 +23,4 @@
     {% endif %}
   </form>
   {% if email.is_none() %}<p class="muted foot">{{ i18n::tr("setup.note") }}{% if other_way %} {{ i18n::tr("setup.other_way") }}{% endif %}</p>{% endif %}
-</div>
 {% endblock %}

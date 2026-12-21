@@ -1,6 +1,5 @@
-{% extends "base.html" %}
-{% block main %}
-<div class="card">
+{% extends "split.html" %}
+{% block card %}
   <h1>{{ i18n::tr("forgot.title") }}</h1>
   <p class="muted">{{ i18n::tr(format!("forgot.{}", self.state)) }}</p>
   {% include "problem.html" %}
@@ -15,5 +14,4 @@
   {% else %}
   <p class="actions"><a class="btn" href="{{ sign_in }}">{{ icons::icon("back", 16) }}{{ i18n::tr("error.back") }}</a></p>
   {% endif %}
-</div>
 {% endblock %}

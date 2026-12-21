@@ -498,6 +498,157 @@ main {
   padding: 0 var(--space-4) 32px;
 }
 
+/* ---------- pages without an account: brand side and form side; a strip above the card below 900 px ---------- */
+main:has(> .split) {
+  grid-template-rows: 1fr;
+  justify-items: stretch;
+  padding: 0 0 32px;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+}
+
+.brand-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-5);
+  padding: var(--space-7) clamp(var(--space-6), 5vw, var(--space-8));
+  background: var(--surface);
+  border-right: var(--hairline) solid var(--grid);
+}
+
+.brand-side > * {
+  max-width: 600px;
+}
+
+.brand-big {
+  align-self: start;
+  border-radius: var(--radius-control);
+}
+
+.brand-big img {
+  width: auto;
+  height: 40px;
+}
+
+.brand-words {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.brand-title {
+  font-size: var(--text-lg);
+  line-height: 26px;
+  font-weight: 650;
+}
+
+.brand-line {
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  line-height: 24px;
+}
+
+.still {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: var(--hairline) solid var(--grid);
+  border-radius: var(--radius-info);
+  background: var(--surface-2);
+}
+
+.brand-note {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.brand-note svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.form-side {
+  display: grid;
+  grid-template-rows: minmax(var(--space-4), 2fr) auto minmax(var(--space-4), 3fr);
+  justify-items: center;
+  padding: 0 var(--space-5);
+}
+
+/* The big mark stands for the one in the header: once per screen. */
+@media (width >= 900px) {
+  body:has(.split) .header {
+    justify-content: flex-end;
+  }
+
+  body:has(.split) .header > .brand {
+    display: none;
+  }
+}
+
+@media (width < 900px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .brand-side {
+    display: grid;
+    background: var(--bg);
+    grid-template-columns: 72px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-right: 0;
+    border-bottom: var(--hairline) solid var(--grid);
+  }
+
+  .brand-big,
+  .brand-note {
+    display: none;
+  }
+
+  .still {
+    grid-area: 1 / 1;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+    object-position: 60% 50%;
+  }
+
+  .brand-words {
+    grid-area: 1 / 2;
+    gap: 2px;
+  }
+
+  .brand-title {
+    font-size: var(--text-ui);
+    line-height: 20px;
+  }
+
+  .brand-line {
+    font-size: var(--text-sm);
+    line-height: 18px;
+  }
+
+  /* One surface, no card in a card: a phone has no height to spare. */
+  .form-side {
+    display: block;
+    padding: var(--space-5) var(--space-4);
+    background: var(--surface);
+  }
+
+  .form-side > .card {
+    margin-inline: auto;
+    padding: 0;
+    border: 0;
+  }
+}
+
 .card {
   grid-row: 2;
   width: 100%;
