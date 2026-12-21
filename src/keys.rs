@@ -49,6 +49,9 @@ pub struct Claims {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roles: Option<Vec<String>>,
+    /// The file name of the picture below `/avatars/`, only to show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pic: Option<String>,
     pub iat: i64,
     pub exp: i64,
 }
@@ -63,6 +66,7 @@ impl From<Claims> for Person {
             security_version: claims.ver,
             roles: claims.roles.unwrap_or_default(),
             permissions: claims.perms,
+            avatar: claims.pic,
         }
     }
 }
@@ -221,6 +225,7 @@ impl Keys {
             perms: person.permissions.clone(),
             name: Some(person.display_name.clone()),
             roles: Some(person.shown_roles().to_vec()),
+            pic: person.avatar.clone(),
             iat: now.unix_timestamp(),
             exp: (now + LIFETIME).min(session_ends).unix_timestamp(),
         };
@@ -242,6 +247,7 @@ mod tests {
             security_version: 3,
             roles: vec!["operator".into()],
             permissions: vec!["sim.control".into()],
+            avatar: Some("AAAAAAAAAAAAAAAAAAAAAA.jpg".into()),
         }
     }
 
@@ -302,6 +308,7 @@ mod tests {
         assert_eq!(claims.exp - claims.iat, 600);
         assert_eq!(claims.name.as_deref(), Some("Sample"));
         assert_eq!(claims.roles.unwrap(), ["operator"]);
+        assert_eq!(claims.pic.as_deref(), Some("AAAAAAAAAAAAAAAAAAAAAA.jpg"));
 
         // Never longer than the session.
         let token = keys

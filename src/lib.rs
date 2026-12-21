@@ -6,6 +6,7 @@ mod account_page;
 pub mod accounts;
 mod assets;
 mod audit;
+mod avatars;
 mod client;
 pub mod config;
 mod cookies;

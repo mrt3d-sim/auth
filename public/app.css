@@ -359,6 +359,37 @@ html[lang='en'] .lang-button [data-for='id'],
   font-weight: 600;
 }
 
+.avatar {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Over the initials, which show when the picture does not load. */
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar-large {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  font-size: var(--text-lg);
+}
+
+.picture {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+
+.picture > div {
+  min-width: 0;
+}
+
 .account-button:is(:hover, [aria-expanded='true']) > .avatar,
 [open] > .account-button > .avatar {
   box-shadow: inset 0 0 0 var(--hairline) var(--accent);

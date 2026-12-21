@@ -18,13 +18,13 @@ use serde::Deserialize;
 
 use crate::{
     App,
-    access::Reason,
+    access::{Reason, Refusal},
     account_page::{prove, renewed, who},
     accounts::{
         self, linked,
         links::{self, Way},
     },
-    cookies,
+    avatars, cookies,
     google::{Flow, Google, Intent, Proof},
     link_pages,
     pages::{Visitor, failed, internal, signed_in, unavailable, user_agent},
@@ -204,7 +204,10 @@ async fn finish(
     // `None` inside: there is no such account, or the link is not open any more.
     let used: Option<Result<Option<Session>, Reason>> = match &flow.intent {
         Intent::SignIn => app.judged(linked::sign_in(pool, sub, agent)).await,
-        Intent::Link(proof) => return link(app, &visitor, headers, *proof, sub).await,
+        Intent::Link(proof) => {
+            let picture = identity.picture.clone();
+            return link(app, google, &visitor, headers, *proof, sub, picture).await;
+        }
         Intent::Invitation { code, display_name } => {
             let name = display_name.trim();
             app.judged(links::accept(pool, code, name, way, agent))
@@ -217,6 +220,7 @@ async fn finish(
         (Some(Ok(Some(session))), _) => {
             let user = session.person.id.to_string();
             tracing::info!(user, outcome = "signed_in", "signed in with Google");
+            refresh_picture(app, google, session.person.id, identity.picture.clone());
             signed_in(app, &visitor, &session, None, None)
         }
         (Some(Ok(None)), Intent::SignIn) => {
@@ -238,13 +242,53 @@ async fn finish(
     }
 }
 
+/// In the background, so that a sign-in never waits for the picture or fails because of it. Google tells nobody of a
+/// new picture, so each sign-in brings the one of now; a failure keeps the old one.
+fn refresh_picture(app: &App, google: &Arc<Google>, user: uuid::Uuid, picture: Option<String>) {
+    let Some(address) = picture else {
+        return;
+    };
+    let (app, google) = (app.clone(), google.clone());
+    tokio::spawn(async move {
+        let id = user.to_string();
+        let bytes = match google.picture(&address).await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return tracing::warn!(user = id, error, "the Google picture was not fetched");
+            }
+        };
+        let image = tokio::task::spawn_blocking(move || avatars::reencode(&bytes)).await;
+        let Ok(Some(image)) = image else {
+            return tracing::warn!(
+                user = id,
+                "the Google picture is not a PNG, JPEG or WebP that can be read"
+            );
+        };
+        let set = async {
+            let mut tx = app.pool.begin().await?;
+            let changed = avatars::set(&mut tx, user, "google", &image).await?;
+            tx.commit().await?;
+            Ok::<_, Refusal>(changed)
+        };
+        match app.judged(set).await {
+            Some(Ok(true)) => tracing::info!(user = id, "a new picture from Google"),
+            Some(Err(reason)) => {
+                tracing::warn!(user = id, ?reason, "the Google picture was not kept")
+            }
+            _ => {}
+        }
+    });
+}
+
 /// To the account of the session that started it, which has to be the one of this browser still.
 async fn link(
     app: &App,
+    google: &Arc<Google>,
     visitor: &Visitor,
     headers: &HeaderMap,
     proof: Proof,
     sub: &str,
+    picture: Option<String>,
 ) -> Response {
     let same = match Visit::of(app, headers).await {
         None => return unavailable(app, visitor),
@@ -259,7 +303,10 @@ async fn link(
     }
     match app.judged(linked::link(app, proof, sub)).await {
         None => unavailable(app, visitor),
-        Some(Ok(())) => renewed(app, visitor, "google_linked"),
+        Some(Ok(())) => {
+            refresh_picture(app, google, proof.user, picture);
+            renewed(app, visitor, "google_linked")
+        }
         Some(Err(Reason::Google(problem))) => back(&intent, visitor, problem),
         // The session ended in this moment; the page finds out.
         Some(Err(_)) => Redirect::to(&page_of(&intent, visitor, None)).into_response(),

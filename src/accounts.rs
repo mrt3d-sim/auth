@@ -39,6 +39,8 @@ pub struct Person {
     pub roles: Vec<String>,
     /// `<module>.<action>` of all roles together, sorted.
     pub permissions: Vec<String>,
+    /// The file name of the picture below `/avatars/`: the one from Google before an uploaded one.
+    pub avatar: Option<String>,
 }
 
 /// The columns of a `Person`; `u` is `auth.users`. A macro, because a query is put together from literals.
@@ -50,7 +52,9 @@ macro_rules! person {
                SELECT DISTINCT p.permission_code COLLATE "C"
                  FROM auth.user_roles r JOIN auth.role_permissions p USING (role_code)
                 WHERE r.user_id = u.id ORDER BY 1
-           ) AS permissions"#
+           ) AS permissions, (
+               SELECT a.id || '.jpg' FROM auth.avatars a WHERE a.user_id = u.id ORDER BY a.source = 'google' DESC LIMIT 1
+           ) AS avatar"#
     };
 }
 pub(crate) use person;
@@ -426,6 +430,7 @@ mod tests {
                 security_version: 1,
                 roles: vec![],
                 permissions: vec![],
+                avatar: None,
             };
             assert_eq!(person.initials(), initials);
         }

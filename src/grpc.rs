@@ -196,6 +196,7 @@ impl From<users::User> for User {
             security_version: user.person.security_version,
             credentials_set: user.credentials_set,
             google_linked: user.google_linked,
+            commit_email: user.commit_email.unwrap_or_default(),
             created_at: timestamp(user.created_at),
             last_sign_in_at: user.last_sign_in_at.and_then(timestamp),
         }

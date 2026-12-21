@@ -259,7 +259,7 @@ impl Browser {
         method: Method,
         path: &str,
         headers: &[(&str, &str)],
-        body: String,
+        body: impl Into<Body>,
     ) -> Answer {
         let peer = ConnectInfo(self.peer);
         let mut request = Request::builder().method(&method).uri(path).extension(peer);
@@ -280,7 +280,7 @@ impl Browser {
         {
             request = request.header(header::ORIGIN, origin);
         }
-        let request = request.body(Body::from(body)).unwrap();
+        let request = request.body(body.into()).unwrap();
         let response = self.app.clone().oneshot(request).await.unwrap();
         let answer = Answer {
             status: response.status().as_u16(),

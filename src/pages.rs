@@ -49,6 +49,8 @@ pub struct Visitor {
     pub name: Option<String>,
     /// The same for an address. Never from the query, where it would stay in the history of the browser.
     pub email: Option<String>,
+    /// The same for the address of commits.
+    pub commit_email: Option<String>,
 }
 
 impl Visitor {
@@ -101,6 +103,9 @@ impl Visitor {
                         "sessions",
                         "google_linked",
                         "google_unlinked",
+                        "commit_email",
+                        "avatar",
+                        "avatar_removed",
                     ];
                     visitor.done = known.into_iter().find(|known| *known == value);
                 }

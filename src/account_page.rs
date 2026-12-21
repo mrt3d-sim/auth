@@ -3,7 +3,7 @@
 use askama::Template;
 use axum::{
     Form,
-    extract::{Path, State, rejection::FormRejection},
+    extract::{Multipart, Path, State, rejection::FormRejection},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
@@ -18,6 +18,7 @@ use crate::{
         links::Link,
         users,
     },
+    avatars,
     client::Client,
     cookies, hash,
     i18n::{self, Lang},
@@ -42,6 +43,11 @@ struct Account<'a> {
     user: &'a users::User,
     display_name: &'a str,
     email: &'a str,
+    commit_email: &'a str,
+    /// The file name below `/avatars/`.
+    avatar: Option<&'a str>,
+    /// May publish or restore in cms, whose commits name the person.
+    publishes: bool,
     waiting: Option<&'a Waiting>,
     sessions: &'a [Listed],
     current: uuid::Uuid,
@@ -149,9 +155,12 @@ async fn show(
         let user = users::get(&mut db, actor, &id.to_string()).await?;
         let fresh = session::fresh_from_google(&mut *db, actor.session).await?;
         let waiting = email::waiting(&mut *db, id, None).await?;
-        Ok((user, session::list(&mut *db, id).await?, fresh, waiting))
+        let avatar = session::person_of(&mut *db, actor.session).await?;
+        let avatar = avatar.and_then(|person| person.avatar);
+        let sessions = session::list(&mut *db, id).await?;
+        Ok((user, sessions, fresh, waiting, avatar))
     };
-    let Some(Ok((user, sessions, fresh, waiting))) = app.judged(read).await else {
+    let Some(Ok((user, sessions, fresh, waiting, avatar))) = app.judged(read).await else {
         return unavailable(app, visitor);
     };
     let start = start_page(app, &actor.person).as_str();
@@ -169,6 +178,15 @@ async fn show(
             .or(waiting.as_ref().map(|waiting| &*waiting.email))
             .or(user.email.as_deref())
             .unwrap_or_default(),
+        commit_email: visitor
+            .commit_email
+            .as_deref()
+            .or(user.commit_email.as_deref())
+            .unwrap_or_default(),
+        avatar: avatar.as_deref(),
+        publishes: ["releases.publish", "releases.restore"]
+            .iter()
+            .any(|right| user.person.permissions.iter().any(|held| held == right)),
         waiting: waiting.as_ref(),
         user: &user,
         sessions: &sessions,
@@ -582,6 +600,133 @@ pub async fn end_others(
     };
     match app.judged(end).await {
         Some(Ok(())) => renewed(&app, &visitor, "sessions"),
+        Some(Err(_)) => Redirect::to(&here(&visitor, &[])).into_response(),
+        None => unavailable(&app, &visitor),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct CommitEmail {
+    commit_email: String,
+    return_to: Option<String>,
+}
+
+/// Without proof: it is no way in, and only a GitHub noreply address is taken, so it names nobody's mailbox.
+pub async fn commit_email(
+    State(app): State<App>,
+    mut visitor: Visitor,
+    headers: HeaderMap,
+    form: Result<Form<CommitEmail>, FormRejection>,
+) -> Response {
+    let sent = match form {
+        Ok(Form(sent)) => sent,
+        Err(error) => return failed(&app, &visitor, error.status(), "bad_form"),
+    };
+    visitor.return_to = sent.return_to.and_then(|text| app.config.return_to(&text));
+    let again = [("problem", Some("renewed"))];
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    let Ok(email) = users::commit_email(&sent.commit_email) else {
+        visitor.commit_email = Some(sent.commit_email);
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        return show(&app, &visitor, &actor, status, None, Some("commit_email")).await;
+    };
+    let set = async {
+        let mut change = access::Change::begin(&app, actor.session).await?;
+        users::set_commit_email(&mut change, email.as_deref()).await?;
+        change.commit().await
+    };
+    match app.judged(set).await {
+        Some(Ok(())) => {
+            Redirect::to(&here(&visitor, &[("done", Some("commit_email"))])).into_response()
+        }
+        Some(Err(_)) => Redirect::to(&here(&visitor, &[])).into_response(),
+        None => unavailable(&app, &visitor),
+    }
+}
+
+/// A form with a file. Not a change of a way in, so no proof and no ended session; the token of this browser is renewed
+/// so that the apps show the new picture at once.
+pub async fn upload(
+    State(app): State<App>,
+    mut visitor: Visitor,
+    headers: HeaderMap,
+    form: Result<Multipart, axum::extract::multipart::MultipartRejection>,
+) -> Response {
+    let Ok(mut form) = form else {
+        return failed(&app, &visitor, StatusCode::BAD_REQUEST, "bad_form");
+    };
+    let mut file = None;
+    loop {
+        match form.next_field().await {
+            Ok(None) => break,
+            Ok(Some(field)) => match field.name() {
+                Some("return_to") => {
+                    let text = field.text().await.unwrap_or_default();
+                    visitor.return_to = app.config.return_to(&text);
+                }
+                Some("avatar") => file = field.bytes().await.ok(),
+                _ => {}
+            },
+            // Mostly a file over the limit of the route.
+            Err(_) => {
+                file = None;
+                break;
+            }
+        }
+    }
+    let again = [("problem", Some("renewed"))];
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    let refuse = async |problem| {
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        show(&app, &visitor, &actor, status, None, Some(problem)).await
+    };
+    let Some(file) = file else {
+        return refuse("avatar").await;
+    };
+    let Ok(Some(image)) = tokio::task::spawn_blocking(move || avatars::reencode(&file)).await
+    else {
+        return refuse("avatar").await;
+    };
+    let set = async {
+        let mut change = access::Change::begin(&app, actor.session).await?;
+        avatars::set(&mut change.db, actor.person.id, "upload", &image).await?;
+        change.commit().await
+    };
+    match app.judged(set).await {
+        Some(Ok(())) => renewed(&app, &visitor, "avatar"),
+        Some(Err(Reason::Google(problem))) => refuse(problem).await,
+        Some(Err(_)) => Redirect::to(&here(&visitor, &[])).into_response(),
+        None => unavailable(&app, &visitor),
+    }
+}
+
+/// The uploaded picture. One from Google goes with the link.
+pub async fn remove_avatar(
+    State(app): State<App>,
+    mut visitor: Visitor,
+    headers: HeaderMap,
+    form: Result<Form<Back>, FormRejection>,
+) -> Response {
+    let return_to = form.ok().and_then(|Form(form)| form.return_to);
+    visitor.return_to = return_to.and_then(|text| app.config.return_to(&text));
+    let again = [("problem", Some("renewed"))];
+    let actor = match who(&app, &visitor, &headers, &again).await {
+        Ok(actor) => actor,
+        Err(elsewhere) => return elsewhere,
+    };
+    let remove = async {
+        let mut change = access::Change::begin(&app, actor.session).await?;
+        avatars::remove(&mut change.db, actor.person.id, "upload").await?;
+        change.commit().await
+    };
+    match app.judged(remove).await {
+        Some(Ok(())) => renewed(&app, &visitor, "avatar_removed"),
         Some(Err(_)) => Redirect::to(&here(&visitor, &[])).into_response(),
         None => unavailable(&app, &visitor),
     }

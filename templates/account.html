@@ -31,6 +31,32 @@
     </form>
   </section>
 
+  <section aria-labelledby="picture">
+    <h2 id="picture">{{ i18n::tr("account.picture") }}</h2>
+    <div class="picture">
+      <span class="avatar avatar-large" aria-hidden="true">{{ user.person.initials() }}{% if let Some(file) = avatar %}<img src="/avatars/{{ file }}" alt="">{% endif %}</span>
+      <div>
+        {% if user.google_linked %}
+        <p class="muted">{{ i18n::tr("account.picture_google") }}</p>
+        {% else %}
+        <p class="muted">{{ i18n::tr("account.picture_note") }}</p>
+        <form method="post" action="/account/avatar" enctype="multipart/form-data">
+          {% call back_field(return_to) %}{% endcall %}
+          <label for="avatar">{{ i18n::tr("account.picture_file") }}</label>
+          <input class="input" id="avatar" name="avatar" type="file" accept="image/png,image/jpeg,image/webp" required{% if problem == Some("avatar") || problem == Some("avatar_google") %} aria-invalid="true" aria-describedby="problem"{% endif %}>
+          <button class="btn">{{ i18n::tr("account.picture_upload") }}</button>
+        </form>
+        {% if avatar.is_some() %}
+        <form method="post" action="/account/avatar/remove">
+          {% call back_field(return_to) %}{% endcall %}
+          <button class="btn">{{ i18n::tr("account.picture_remove") }}</button>
+        </form>
+        {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
   <section aria-labelledby="address">
     <h2 id="address">{{ i18n::tr("invitation.email") }}</h2>
     <p class="muted">{{ i18n::tr("account.email_note") }}</p>
@@ -106,6 +132,19 @@
     {% else %}
     <p class="muted">{{ i18n::tr("google.only") }}</p>
     {% endif %}
+  </section>
+  {% endif %}
+
+  {% if publishes %}
+  <section aria-labelledby="commits">
+    <h2 id="commits">{{ i18n::tr("account.commit_email") }}</h2>
+    <p class="muted" id="commit_email_note">{{ i18n::tr("account.commit_email_note") }}</p>
+    <form method="post" action="/account/commit-email">
+      {% call back_field(return_to) %}{% endcall %}
+      <label for="commit_email">{{ i18n::tr("account.commit_email") }}</label>
+      <input class="input" id="commit_email" name="commit_email" type="email" value="{{ commit_email }}" autocomplete="off" maxlength="100" placeholder="12345+name@users.noreply.github.com" aria-describedby="commit_email_note{% if problem == Some("commit_email") %} problem{% endif %}"{% if problem == Some("commit_email") %} aria-invalid="true"{% endif %}>
+      <button class="btn">{{ i18n::tr("account.save_commit_email") }}</button>
+    </form>
   </section>
   {% endif %}
 

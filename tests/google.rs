@@ -899,3 +899,84 @@ async fn an_owner_with_google_only_counts_as_an_owner() {
     assert!(run(&pool, gone).await.is_err());
     db.drop().await;
 }
+
+/// Polls, because the picture comes in the background.
+async fn google_picture(pool: &PgPool) -> Option<String> {
+    let sql = "SELECT id FROM auth.avatars WHERE source = 'google'";
+    for _ in 0..100 {
+        if let Some(id) = texts(pool, sql).await.pop() {
+            return Some(id);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    None
+}
+
+#[tokio::test]
+async fn the_picture_of_google_is_kept_here_and_goes_with_the_link() {
+    let Some((db, pool, provider, app)) = start("picture").await else {
+        return;
+    };
+    give(&pool, "edi", EDI).await;
+    let mut browser = Browser::new(&auth::router(app));
+    let in_with_picture = async |browser: &mut Browser| {
+        let to = press(browser, &[("intent", "sign_in")]).await;
+        let back = provider.approve_with(&to, EDI, "e@example.org", Provider::with_picture);
+        browser.get(&back).await.location().to_owned()
+    };
+    in_with_picture(&mut browser).await;
+    let id = google_picture(&pool)
+        .await
+        .expect("the picture from Google");
+    let answer = browser.get(&format!("/avatars/{id}.jpg")).await;
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.header("content-type"), "image/jpeg");
+    let session = browser.get("/v1/session").await.json();
+    let url = session["user"]["avatar_url"].as_str().unwrap();
+    assert!(url.ends_with(&format!("/avatars/{id}.jpg")), "{url}");
+
+    // The same picture again is no change.
+    in_with_picture(&mut browser).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(google_picture(&pool).await.unwrap(), id);
+    let set = "SELECT detail::text FROM auth.audit_log WHERE action = 'user.avatar_set'";
+    assert_eq!(texts(&pool, set).await, [r#"{"source": "google"}"#]);
+
+    // No upload while Google is linked.
+    let page = browser.get("/account").await.text;
+    assert!(!page.contains(r#"action="/account/avatar""#), "{page}");
+    assert!(page.contains("Google tidak memberi tahu kami"), "{page}");
+
+    // Unlinking takes the picture away.
+    let answer = browser
+        .post("/account/google/unlink", &[("current", RIGHT)])
+        .await;
+    assert!(
+        answer.location().contains("google_unlinked"),
+        "{}",
+        answer.location()
+    );
+    assert_eq!(texts(&pool, "SELECT id FROM auth.avatars").await, [""; 0]);
+    assert_eq!(browser.get(&format!("/avatars/{id}.jpg")).await.status, 404);
+    let removed = "SELECT detail::text FROM auth.audit_log WHERE action = 'user.avatar_removed'";
+    assert_eq!(texts(&pool, removed).await, [r#"{"source": "google"}"#]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_picture_elsewhere_is_not_fetched_and_the_sign_in_works() {
+    let Some((db, pool, provider, app)) = start("picture_elsewhere").await else {
+        return;
+    };
+    give(&pool, "edi", EDI).await;
+    let mut browser = Browser::new(&auth::router(app));
+    let to = press(&mut browser, &[("intent", "sign_in")]).await;
+    let back = provider.approve_with(&to, EDI, "e@example.org", |claims| {
+        claims["picture"] = "https://evil.example.org/a.png".into();
+    });
+    browser.get(&back).await.location();
+    assert_eq!(browser.state().await, "signed_in");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(texts(&pool, "SELECT id FROM auth.avatars").await, [""; 0]);
+    db.drop().await;
+}

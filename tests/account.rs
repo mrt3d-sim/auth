@@ -341,3 +341,167 @@ async fn the_header_says_who_is_signed_in() {
     assert!(page.status == 404 && page.text.contains("<b>olga</b>"));
     db.drop().await;
 }
+
+fn upload(bytes: &[u8]) -> (String, Vec<u8>) {
+    let mut body =
+        b"--XyZ\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"me.gif\"\r\n\
+        Content-Type: image/gif\r\n\r\n"
+            .to_vec();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(b"\r\n--XyZ--\r\n");
+    ("multipart/form-data; boundary=XyZ".into(), body)
+}
+
+fn png() -> Vec<u8> {
+    let mut png = Vec::new();
+    let picture = image::RgbImage::from_pixel(120, 90, image::Rgb([200, 30, 30]));
+    picture
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    png
+}
+
+/// The bytes say what a file is, not its name; a picture is re-encoded, shown here and to the apps, and removed. No
+/// session ends.
+#[tokio::test]
+async fn a_picture_is_uploaded_and_removed() {
+    let Some((db, pool)) = TestDb::with_accounts("account_picture").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router(&pool));
+    let mut phone = browser.clone();
+    browser.sign_in("edi", RIGHT).await.location();
+    phone.sign_in("edi", RIGHT).await.location();
+    let send = async |browser: &mut Browser, bytes: &[u8]| {
+        let (kind, body) = upload(bytes);
+        let headers = [("content-type", kind.as_str())];
+        browser
+            .send(axum::http::Method::POST, "/account/avatar", &headers, body)
+            .await
+    };
+
+    for wrong in [
+        &b"GIF89a not a picture"[..],
+        b"<svg/>",
+        &[0; 3 * 1024 * 1024],
+    ] {
+        let answer = send(&mut browser, wrong).await;
+        assert!(matches!(answer.status, 413 | 422), "{}", answer.status);
+        if answer.status == 422 {
+            assert!(
+                answer.text.contains("Pilih foto PNG, JPEG, atau WebP"),
+                "{}",
+                answer.text
+            );
+        }
+    }
+    assert_eq!(texts(&pool, "SELECT id FROM auth.avatars").await, [""; 0]);
+
+    let answer = send(&mut browser, &png()).await;
+    let to = answer.location().to_owned();
+    assert!(to.starts_with("/v1/session/resume?"), "{to}");
+    let to = browser.get(&to).await.location().to_owned();
+    assert_eq!(to, format!("{ORIGIN}/account?done=avatar"));
+    let id = texts(&pool, "SELECT id FROM auth.avatars WHERE source = 'upload'").await;
+    let file = format!("/avatars/{}.jpg", id[0]);
+    let page = browser.get("/account?done=avatar").await.text;
+    assert!(
+        page.contains("Foto disimpan.") && page.contains(&file),
+        "{page}"
+    );
+    // The header too, from the new token.
+    assert_eq!(
+        page.matches(&format!(r#"<img src="{file}" alt="">"#))
+            .count(),
+        3,
+        "{page}"
+    );
+    let answer = browser.get(&file).await;
+    assert_eq!(
+        (
+            answer.status,
+            answer.header("content-type"),
+            answer.header("cache-control")
+        ),
+        (200, "image/jpeg", "public, max-age=31536000, immutable")
+    );
+    let session = phone.get("/v1/session").await.json();
+    assert_eq!(session["user"]["avatar_url"], format!("{ORIGIN}{file}"));
+    assert_eq!(phone.state().await, "signed_in");
+
+    let answer = browser.post("/account/avatar/remove", &[]).await;
+    browser.get(answer.location()).await.location();
+    assert_eq!(texts(&pool, "SELECT id FROM auth.avatars").await, [""; 0]);
+    assert_eq!(browser.get(&file).await.status, 404);
+    assert_eq!(browser.get("/avatars/x.jpg").await.status, 404);
+    let session = phone.get("/v1/session").await.json();
+    assert_eq!(session["user"]["avatar_url"], serde_json::Value::Null);
+    let rows = "SELECT action || detail::text FROM auth.audit_log WHERE action LIKE 'user.avatar%' ORDER BY id";
+    assert_eq!(
+        texts(&pool, rows).await,
+        [
+            r#"user.avatar_set{"source": "upload"}"#,
+            r#"user.avatar_removed{"source": "upload"}"#
+        ]
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn only_a_github_noreply_address_for_commits() {
+    let Some((db, pool)) = TestDb::with_accounts("account_commit_email").await else {
+        return;
+    };
+    let mut olga = Browser::new(&router(&pool));
+    olga.sign_in("olga", RIGHT).await.location();
+    let page = olga.get("/account").await.text;
+    assert!(page.contains("E-mail GitHub untuk commit"), "{page}");
+    let mut otto = Browser::new(&olga.app);
+    otto.sign_in("otto", RIGHT).await.location();
+    assert!(
+        !otto
+            .get("/account")
+            .await
+            .text
+            .contains("E-mail GitHub untuk commit")
+    );
+
+    let answer = olga
+        .post(
+            "/account/commit-email",
+            &[("commit_email", "olga@example.org")],
+        )
+        .await;
+    assert_eq!(answer.status, 422);
+    assert!(
+        answer.text.contains(r#"value="olga@example.org""#),
+        "{}",
+        answer.text
+    );
+    assert!(
+        answer.text.contains("Hanya alamat noreply GitHub"),
+        "{}",
+        answer.text
+    );
+    let stored = "SELECT coalesce(commit_email, '-') FROM auth.users WHERE login = 'olga'";
+    assert_eq!(texts(&pool, stored).await, ["-"]);
+
+    let email = [("commit_email", " 12345+Olga@users.noreply.github.com ")];
+    let answer = olga.post("/account/commit-email", &email).await;
+    assert_eq!(answer.location(), "/account?done=commit_email");
+    assert_eq!(
+        texts(&pool, stored).await,
+        ["12345+olga@users.noreply.github.com"]
+    );
+    assert_eq!(olga.state().await, "signed_in");
+    olga.post("/account/commit-email", &[("commit_email", "")])
+        .await
+        .location();
+    assert_eq!(texts(&pool, stored).await, ["-"]);
+    let rows = "SELECT detail::text FROM auth.audit_log WHERE action = 'user.updated'";
+    assert_eq!(
+        texts(&pool, rows).await,
+        [r#"{"changed": ["commit_email"]}"#; 2]
+    );
+    db.drop().await;
+}

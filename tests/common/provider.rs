@@ -72,6 +72,7 @@ impl Provider {
             .route("/.well-known/openid-configuration", get(discovery))
             .route("/keys", get(keys))
             .route("/token", post(token))
+            .route("/picture.png", get(picture))
             .with_state(provider.clone());
         tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
         provider
@@ -103,6 +104,12 @@ impl Provider {
         *self.0.key.lock().unwrap() = new_key(kid);
     }
 
+    /// A claim `picture` with the profile picture at the provider; `picture.png` is a PNG of 300 by 200 pixels.
+    pub fn with_picture(claims: &mut Value) {
+        let issuer = claims["iss"].as_str().unwrap();
+        claims["picture"] = format!("{issuer}/picture.png").into();
+    }
+
     /// The person `sub` agrees on the page at `address`. Returns where the browser goes then.
     pub fn approve(&self, address: &str, sub: &str, email: &str) -> String {
         self.approve_with(address, sub, email, |_| {})
@@ -116,7 +123,7 @@ impl Provider {
             ("response_type", "code"),
             ("client_id", CLIENT),
             ("code_challenge_method", "S256"),
-            ("scope", "openid email"),
+            ("scope", "openid email profile"),
             ("prompt", "select_account"),
         ] {
             assert_eq!(asked[name], value);
@@ -244,4 +251,13 @@ async fn token(
     let token = provider.sign(&claims, &how);
     Json(json!({ "id_token": token, "access_token": "hunter2", "expires_in": 3599 }))
         .into_response()
+}
+
+async fn picture() -> Response {
+    let mut png = Vec::new();
+    let picture = image::RgbImage::from_pixel(300, 200, image::Rgb([20, 120, 200]));
+    picture
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    ([(axum::http::header::CONTENT_TYPE, "image/png")], png).into_response()
 }

@@ -22,7 +22,7 @@ use tokio::{sync::Semaphore, task::spawn_blocking, time::timeout};
 use url::Url;
 use uuid::Uuid;
 
-use crate::session::sha256;
+use crate::{avatars, session::sha256};
 
 /// For one request, and for all that one page waits for.
 const ONE_REQUEST: Duration = Duration::from_secs(3);
@@ -103,6 +103,8 @@ pub struct Identity {
     pub sub: String,
     /// Lower case, and only when Google says that it belongs to the person.
     pub email: Option<String>,
+    /// The address of the profile picture (scope `profile`), not checked yet.
+    pub picture: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +134,7 @@ struct Claims {
     email: Option<String>,
     #[serde(default)]
     email_verified: Value,
+    picture: Option<String>,
 }
 
 pub struct Google {
@@ -226,7 +229,7 @@ impl Google {
             ("response_type", "code"),
             ("client_id", &*self.client.id),
             ("redirect_uri", &*self.redirect),
-            ("scope", "openid email"),
+            ("scope", "openid email profile"),
             ("state", &*flow.state),
             ("nonce", &*flow.nonce),
             ("code_challenge", &*challenge),
@@ -256,6 +259,40 @@ impl Google {
             Ok(google.check(&token, key, &nonce)?)
         })
         .await
+    }
+
+    /// The bytes of a profile picture, from Google's picture host or from the provider itself, never from elsewhere.
+    pub async fn picture(self: &Arc<Self>, address: &str) -> Result<Vec<u8>, String> {
+        let url = Url::parse(address).map_err(|_| "the picture has no address")?;
+        if !self.may_fetch(&url) {
+            return Err("the picture is on another host".into());
+        }
+        self.away(move |google| {
+            // No redirect: the agent follows none, so the picture cannot send this service elsewhere.
+            let mut answer = google
+                .agent
+                .get(url.as_str())
+                .call()
+                .map_err(|error| format!("cannot fetch the picture: {error}"))?;
+            if !answer.status().is_success() {
+                return Err(format!("the picture answered {}", answer.status().as_u16()));
+            }
+            let body = answer
+                .body_mut()
+                .with_config()
+                .limit(avatars::LARGEST as u64);
+            body.read_to_vec()
+                .map_err(|error| format!("cannot read the picture: {error}"))
+        })
+        .await
+    }
+
+    fn may_fetch(&self, url: &Url) -> bool {
+        let google = url.scheme() == "https"
+            && url.port().is_none()
+            && matches!(url.host(), Some(url::Host::Domain(host)) if host.ends_with(".googleusercontent.com"));
+        let provider = is_safe(url) && url.origin().ascii_serialization() == self.client.issuer;
+        google || provider
     }
 
     /// Runs what waits for Google on a thread for that, with an end.
@@ -356,6 +393,7 @@ impl Google {
         Ok(Identity {
             sub: claims.sub,
             email: email.map(|email| email.to_lowercase()),
+            picture: claims.picture,
         })
     }
 }
@@ -392,6 +430,28 @@ mod tests {
             issuer: "http://localhost:1".into(),
         };
         Google::new(client, "http://localhost:8083/google/callback".into(), 1)
+    }
+
+    #[test]
+    fn a_picture_only_from_google_or_the_provider() {
+        let google = google();
+        for (address, fetched) in [
+            ("https://lh3.googleusercontent.com/a/x=s96-c", true),
+            ("http://localhost:1/picture.png", true),
+            ("http://lh3.googleusercontent.com/a/x", false),
+            ("https://lh3.googleusercontent.com:8443/a/x", false),
+            ("https://googleusercontent.com.example.org/a", false),
+            ("https://evil.example.org/lh3.googleusercontent.com", false),
+            ("http://localhost:2/picture.png", false),
+            ("http://127.0.0.1:1/picture.png", false),
+            ("file:///etc/passwd", false),
+        ] {
+            assert_eq!(
+                google.may_fetch(&Url::parse(address).unwrap()),
+                fetched,
+                "{address}"
+            );
+        }
     }
 
     #[test]

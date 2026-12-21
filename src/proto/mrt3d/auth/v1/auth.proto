@@ -96,7 +96,8 @@ service UserService {
   // Needs `users.view`.
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
 
-  // Needs `users.view`. A person may read their own account without it.
+  // Needs `users.view`. A person may read their own account without it: cms does so when publishing, for the author
+  // of the commit.
   rpc GetUser(GetUserRequest) returns (GetUserResponse);
 
   // Needs `users.create`, and `users.assign_roles` for the roles. Makes an account that cannot sign in
@@ -108,6 +109,7 @@ service UserService {
   // Another e-mail address, or none, ends open set-up links. One's own address is changed on the page
   // `/account` of `auth`, with the current credentials or, for an account without any, within 15
   // minutes after a sign-in with Google; here it is refused with `self_forbidden`.
+  // `commit_email` and the picture are set by the person on `/account` only; no call here changes them.
   rpc UpdateUser(UpdateUserRequest) returns (UpdateUserResponse);
 
   // Needs `users.assign_roles`. Replaces the roles of an account. Refused with `last_owner` when it
@@ -171,6 +173,9 @@ message User {
   google.protobuf.Timestamp created_at = 11;
   // Not set when the person never signed in.
   google.protobuf.Timestamp last_sign_in_at = 12;
+  // The GitHub noreply address (`<id>+<login>@users.noreply.github.com` or `<login>@users.noreply.github.com`) that
+  // the person chose on `/account` for the commits of what they publish in cms. Empty when none. Never another address.
+  string commit_email = 13;
 }
 
 enum UserSort {

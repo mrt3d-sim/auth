@@ -75,7 +75,7 @@
     {% if let Some(person) = &frame.person %}
     <div class="menu-root" data-menu="account">
       <button type="button" class="header-control account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-account">
-        <span class="avatar" aria-hidden="true">{{ person.initials() }}</span>
+        <span class="avatar" aria-hidden="true">{{ person.initials() }}{% if let Some(file) = person.avatar %}<img src="/avatars/{{ file }}" alt="">{% endif %}</span>
         <span class="tip" id="label-account">{{ i18n::tr("header.who") }} {{ person.display_name }}</span>
       </button>
       <div class="menu account-menu" hidden>{% call account_panel(person, "menuitem") %}{% endcall %}</div>
@@ -83,7 +83,7 @@
     {# The same without JavaScript. #}
     <details class="account-plain">
       <summary class="header-control account-button">
-        <span class="avatar" aria-hidden="true">{{ person.initials() }}</span>
+        <span class="avatar" aria-hidden="true">{{ person.initials() }}{% if let Some(file) = person.avatar %}<img src="/avatars/{{ file }}" alt="">{% endif %}</span>
         <span class="tip">{{ i18n::tr("header.who") }} {{ person.display_name }}</span>
       </summary>
       <div class="menu account-menu">{% call account_panel(person, "") %}{% endcall %}</div>

@@ -130,6 +130,10 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
         Some(Visit::SignedIn(actor, expires_at)) => {
             let person = &actor.person;
             let admin_url = person.uses_admin().then(|| app.config.admin_url.as_str());
+            let avatar_url = person
+                .avatar
+                .as_ref()
+                .map(|file| app.config.page(&format!("/avatars/{file}")));
             Json(json!({
                 "state": "signed_in",
                 "user": {
@@ -139,6 +143,7 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
                     "roles": person.shown_roles(),
                     "permissions": person.permissions,
                     "admin_url": admin_url,
+                    "avatar_url": avatar_url,
                     "expires_at": expires_at.format(&Rfc3339).expect("a time of this century"),
                 },
             }))

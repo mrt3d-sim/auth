@@ -18,7 +18,7 @@ use tonic::{Status, service::Routes};
 use crate::{
     access::{Reason, Refusal},
     account_page::{self, CONFIRM},
-    assets,
+    assets, avatars,
     config::Config,
     events::Events,
     google::Google,
@@ -164,6 +164,7 @@ pub fn router(app: App) -> Router {
         .route("/readyz", get(readyz))
         .route("/.well-known/jwks.json", get(session_api::key_set))
         .route("/assets/{name}", get(assets::asset))
+        .route("/avatars/{file}", get(avatars::serve))
         .route("/sign-in", get(pages::sign_in_page).post(pages::sign_in))
         .route("/signed-out", get(pages::signed_out))
         .route(
@@ -187,6 +188,12 @@ pub fn router(app: App) -> Router {
         )
         .route("/account/credentials", post(account_page::change))
         .route("/account/sessions", post(account_page::end_others))
+        .route("/account/commit-email", post(account_page::commit_email))
+        .route(
+            "/account/avatar",
+            post(account_page::upload).layer(DefaultBodyLimit::max(avatars::LARGEST + 64 * 1024)),
+        )
+        .route("/account/avatar/remove", post(account_page::remove_avatar))
         .route("/v1/session/resume", get(session_api::resume))
         .route("/v1/session/sign-out", post(session_api::sign_out))
         .merge(for_scripts)

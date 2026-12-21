@@ -1823,6 +1823,7 @@ async fn nothing_hangs_without_the_database() {
             security_version: 1,
             roles: vec![],
             permissions: vec![],
+            avatar: None,
         };
         let ends = time::OffsetDateTime::now_utc() + Duration::from_secs(60);
         let token = app.keys.sign(&person, person.id, ends).unwrap();

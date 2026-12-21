@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::{
     App,
     access::{Change, Reason, Refusal},
-    audit,
+    audit, avatars,
     events::Event,
     google::Proof,
     session::{self, Session, Which},
@@ -98,6 +98,8 @@ pub async fn unlink(app: &App, session: Uuid) -> Result<(), Refusal> {
         (true, true) => {}
     }
     set(&mut change, None).await?;
+    // The uploaded picture, if any, is shown again.
+    avatars::remove(&mut change.db, user, "google").await?;
     let others = Which::AllBut(session);
     session::revoke(&mut change.db, user, others, "credentials_changed").await?;
     change.commit().await

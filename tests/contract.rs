@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use auth::keys::Verifier;
 use axum::http::Method;
-use common::{Answer, Browser, RIGHT, TestDb, contract, openapi, router, unreachable_pool};
+use common::{Answer, Browser, RIGHT, TestDb, contract, openapi, router, run, unreachable_pool};
 use serde_json::{Value, json};
 
 /// Validates status, media type, body and headers; returns the key of what it checked.
@@ -71,6 +71,18 @@ async fn answers_match_the_contract() {
         &offline.get("/readyz").await,
     ));
 
+    const AVATAR: &str = "AAAAAAAAAAAAAAAAAAAAAA";
+    let picture = format!(
+        "INSERT INTO auth.avatars (id, user_id, source, image)
+         SELECT '{AVATAR}', id, 'upload', '\\xffd8ffd9' FROM auth.users WHERE login = 'otto'"
+    );
+    run(&pool, &picture).await.unwrap();
+    for (name, status) in [(AVATAR, 200), ("BAAAAAAAAAAAAAAAAAAAAA", 404)] {
+        let answer = visitor.get(&format!("/avatars/{name}.jpg")).await;
+        assert_eq!(answer.status, status);
+        done.insert(check(&contract, "get", "/avatars/{file}", &answer));
+    }
+
     const SESSION: &str = "/v1/session";
     const REFRESH: &str = "/v1/session/refresh";
     let answer = visitor.get(SESSION).await;
@@ -88,6 +100,8 @@ async fn answers_match_the_contract() {
         check(&contract, "get", SESSION, &answer);
         assert_eq!(answer.json()["state"], "signed_in");
         assert_eq!(answer.json()["user"]["admin_url"], admin_url);
+        let avatar = answer.json()["user"]["avatar_url"].clone();
+        assert_eq!(avatar.is_string(), login == "otto", "{avatar}");
         browser.cookies.remove("mrt3d_access").unwrap();
         let answer = browser.get(SESSION).await;
         check(&contract, "get", SESSION, &answer);

@@ -25,6 +25,8 @@ pub struct User {
     pub status: String,
     pub credentials_set: bool,
     pub google_linked: bool,
+    /// A GitHub noreply address for the commits of what the person publishes.
+    pub commit_email: Option<String>,
     pub created_at: OffsetDateTime,
     pub last_sign_in_at: Option<OffsetDateTime>,
 }
@@ -35,7 +37,7 @@ macro_rules! user {
         concat!(
             person!(),
             r#", u.email, u.status, u.credential_hash IS NOT NULL AS credentials_set,
-               u.google_sub IS NOT NULL AS google_linked, u.created_at, u.last_sign_in_at"#
+               u.google_sub IS NOT NULL AS google_linked, u.commit_email, u.created_at, u.last_sign_in_at"#
         )
     };
 }
@@ -134,6 +136,60 @@ pub fn optional_email(text: &str) -> Result<Option<String>, Reason> {
         "" => Ok(None),
         text => Ok(Some(normal_email(text).ok_or(Reason::InvalidEmail)?)),
     }
+}
+
+/// Empty for none; otherwise only a GitHub noreply address: `<id>+<login>@users.noreply.github.com` or
+/// `<login>@users.noreply.github.com`, so that no mailbox of a person reaches a public repo.
+pub fn commit_email(text: &str) -> Result<Option<String>, Reason> {
+    let text = text.trim().to_lowercase();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let name = text
+        .strip_suffix("@users.noreply.github.com")
+        .ok_or(Reason::InvalidEmail)?;
+    let login = match name.split_once('+') {
+        Some((id, login))
+            if (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            login
+        }
+        Some(_) => return Err(Reason::InvalidEmail),
+        None => name,
+    };
+    // A GitHub login: letters, digits and single hyphens inside, at most 39.
+    let fine = (1..=39).contains(&login.len())
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !login.starts_with('-')
+        && !login.ends_with('-')
+        && !login.contains("--");
+    if fine {
+        Ok(Some(text))
+    } else {
+        Err(Reason::InvalidEmail)
+    }
+}
+
+/// One's own, on the account page.
+pub async fn set_commit_email(change: &mut Change, email: Option<&str>) -> Result<(), Refusal> {
+    let id = change.actor.person.id;
+    let changed = sqlx::query(
+        "UPDATE auth.users SET commit_email = $2, updated_at = now()
+          WHERE id = $1 AND commit_email IS DISTINCT FROM $2",
+    )
+    .bind(id)
+    .bind(email)
+    .execute(&mut *change.db)
+    .await?;
+    if changed.rows_affected() > 0 {
+        let detail = json!({ "changed": ["commit_email"] });
+        change
+            .record("user.updated", ("user", &id.to_string()), detail)
+            .await?;
+    }
+    Ok(())
 }
 
 /// The account cannot sign in before its person used the link.
@@ -339,6 +395,10 @@ pub async fn delete(change: &mut Change, id: &str) -> Result<User, Refusal> {
         .bind(id)
         .execute(&mut *change.db)
         .await?;
+    sqlx::query("DELETE FROM auth.avatars WHERE user_id = $1")
+        .bind(id)
+        .execute(&mut *change.db)
+        .await?;
     session::revoke(&mut change.db, id, Which::All, "deleted").await?;
     links::revoke_setup(&mut change.db, id, false).await?;
     email::forget(&mut change.db, id).await?;
@@ -355,7 +415,8 @@ async fn set_status(change: &mut Change, id: Uuid, status: &str) -> Result<(), s
                 email = CASE WHEN $2 = 'deleted' THEN NULL ELSE email END,
                 email_set_by = CASE WHEN $2 = 'deleted' THEN NULL ELSE email_set_by END,
                 credential_hash = CASE WHEN $2 = 'deleted' THEN NULL ELSE credential_hash END,
-                google_sub = CASE WHEN $2 = 'deleted' THEN NULL ELSE google_sub END
+                google_sub = CASE WHEN $2 = 'deleted' THEN NULL ELSE google_sub END,
+                commit_email = CASE WHEN $2 = 'deleted' THEN NULL ELSE commit_email END
           WHERE id = $1 RETURNING security_version",
     )
     .bind(id)
@@ -424,4 +485,49 @@ pub async fn end_sessions(change: &mut Change, id: Uuid, which: Which) -> Result
         .record("session.revoked", ("user", &target), detail)
         .await?;
     Ok(ended)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::commit_email;
+
+    #[test]
+    fn only_github_noreply_addresses_for_commits() {
+        for (text, kept) in [
+            ("", None),
+            ("  ", None),
+            (
+                "12345+sample-p@users.noreply.github.com",
+                Some("12345+sample-p@users.noreply.github.com"),
+            ),
+            (
+                " Sample-P@Users.Noreply.GitHub.com ",
+                Some("sample-p@users.noreply.github.com"),
+            ),
+        ] {
+            assert_eq!(
+                commit_email(text).ok(),
+                Some(kept.map(Into::into)),
+                "{text:?}"
+            );
+        }
+        for text in [
+            "sample@example.org",
+            "sample@gmail.com",
+            "sample@noreply.github.com",
+            "sample@users.noreply.github.com.example.org",
+            "a+b+c@users.noreply.github.com",
+            "x1+sample@users.noreply.github.com",
+            "+sample@users.noreply.github.com",
+            "12345+@users.noreply.github.com",
+            "-sample@users.noreply.github.com",
+            "sample-@users.noreply.github.com",
+            "sa--mple@users.noreply.github.com",
+            "sa_mple@users.noreply.github.com",
+            "sa mple@users.noreply.github.com",
+            &format!("{}@users.noreply.github.com", "a".repeat(40)),
+        ] {
+            assert!(commit_email(text).is_err(), "{text:?}");
+        }
+    }
 }
