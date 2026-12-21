@@ -354,7 +354,11 @@ fn upload(bytes: &[u8]) -> (String, Vec<u8>) {
 
 fn png() -> Vec<u8> {
     let mut png = Vec::new();
-    let picture = image::RgbImage::from_pixel(120, 90, image::Rgb([200, 30, 30]));
+    // Noise does not compress, so the file is far over the 8 KiB of other forms.
+    let picture = image::RgbImage::from_fn(400, 300, |x, y| {
+        let n = (x * 7919 + y * 104_729).wrapping_mul(2_654_435_761) >> 8;
+        image::Rgb([n as u8, (n >> 8) as u8, (n >> 16) as u8])
+    });
     picture
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .unwrap();
@@ -397,7 +401,9 @@ async fn a_picture_is_uploaded_and_removed() {
     }
     assert_eq!(texts(&pool, "SELECT id FROM auth.avatars").await, [""; 0]);
 
-    let answer = send(&mut browser, &png()).await;
+    let picture = png();
+    assert!(picture.len() > 100_000, "{}", picture.len());
+    let answer = send(&mut browser, &picture).await;
     let to = answer.location().to_owned();
     assert!(to.starts_with("/v1/session/resume?"), "{to}");
     let to = browser.get(&to).await.location().to_owned();
