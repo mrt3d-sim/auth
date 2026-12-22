@@ -66,7 +66,7 @@ The first `curl` can fail for a few seconds while PostgreSQL starts. Clean up:
 docker rm -f -v auth-demo auth-demo-db && docker network rm auth-demo
 ```
 
-To skip the build, use the image that CI publishes for every green commit on `main` (linux/amd64):
+To skip the build, use the image that CI publishes for every green commit on `main` that changes more than documents (linux/amd64):
 `ghcr.io/mrt3d-sim/auth:main` or `ghcr.io/mrt3d-sim/auth:<full commit SHA>`.
 
 The full stack (simulator, api, cms, web and the others) starts with `make up` in the private companion repo

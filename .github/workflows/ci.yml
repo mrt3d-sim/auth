@@ -9,6 +9,29 @@ permissions:
   contents: read
 
 jobs:
+  # Documents change no image: with nothing else since the last green main, no browser test runs and nothing is published.
+  # Compared with that and not with the commit before, so a red commit stays unproven until its code passes. When in doubt: code.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          green="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1"
+          base=${BASE:-$(gh api "$green" --jq '.workflow_runs[0].head_sha')} || base=none
+          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD" --jq '.files[] | .filename, (.previous_filename // empty)') || files=unknown
+          code=false
+          if [ "$(wc -l <<<"$files")" -ge 300 ] || grep -qvE '^([^/]+\.md|LICENSE[^/]*|docs/.*|\.claude/.*)$' <<<"$files"; then code=true; fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test:
     runs-on: ubuntu-latest
     defaults:
@@ -80,8 +103,37 @@ jobs:
         with:
           manifest-path: auth/Cargo.toml
 
-  e2e:
+  image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: docker build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          outputs: type=docker,dest=${{ runner.temp }}/auth.tar
+          tags: auth
+          cache-from: type=gha,scope=image
+          cache-to: type=gha,scope=image,mode=max
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-auth
+          path: ${{ runner.temp }}/auth.tar
+          retention-days: 1
+
+  # One job per project of playwright.config.ts: a new one there has to be added here.
+  e2e:
+    needs: image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [laptop, desktop, phone, webkit]
     defaults:
       run:
         working-directory: auth/e2e
@@ -96,15 +148,11 @@ jobs:
           path: platform
           token: ${{ secrets.PLATFORM_READ_TOKEN }}
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: docker build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          context: auth
-          load: true
-          tags: auth
-          cache-from: type=gha,scope=image
-          cache-to: type=gha,scope=image,mode=max
+          name: image-auth
+          path: ${{ runner.temp }}
+      - run: docker load -i "$RUNNER_TEMP/auth.tar"
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.9.0
@@ -117,11 +165,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm sync:upstream --check
-      - run: pnpm exec playwright install --with-deps chromium webkit
+      # The runner has the libraries that Chromium needs, but not those of WebKit.
+      - run: pnpm exec playwright install ${{ matrix.project == 'webkit' && '--with-deps webkit' || '--only-shell chromium' }}
       # Every container gets an interface with an IPv6 address of its own, and Chromium ends what it is loading when one
       # appears (ERR_NETWORK_CHANGED), so new interfaces get none.
       - run: sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
-      - run: pnpm e2e
+      - run: pnpm e2e --project=${{ matrix.project }}
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -140,7 +189,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: docker login ghcr.io -u "$GITHUB_ACTOR" -p "$GH_TOKEN"
-      # Every layer comes from the cache that e2e has just written, so this is the image that was tested.
+      # Every layer comes from the cache that the job `image` has just written, so this is the image that was tested.
       - name: docker push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
