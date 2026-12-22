@@ -83,12 +83,13 @@ for (const lang of ['id', 'en'] as const) {
           onTop: element.contains(top),
           fits: text !== undefined && text.height < 32 && text.right <= innerWidth,
           tooWide: document.documentElement.scrollWidth - innerWidth,
-          // Two pages with many fields may scroll. Everywhere else the form has to fit, and on a wide screen the chart below it too.
+          // Two pages with many fields may scroll. Everywhere else the form has to fit, and on a wide screen the chart below it
+          // too, except below a set-up form, which gets longer with a message.
           tooHigh: /^\/(account|invitations)/.test(location.pathname)
             ? 0
             : Math.max(
                 (document.querySelector('.column')?.getBoundingClientRect().bottom ?? Infinity) - box.top,
-                innerWidth < 600 ? 0 : document.documentElement.scrollHeight - innerHeight,
+                innerWidth < 600 || location.pathname.startsWith('/setup/') ? 0 : document.documentElement.scrollHeight - innerHeight,
                 0,
               ),
         };
