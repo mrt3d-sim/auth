@@ -83,8 +83,14 @@ for (const lang of ['id', 'en'] as const) {
           onTop: element.contains(top),
           fits: text !== undefined && text.height < 32 && text.right <= innerWidth,
           tooWide: document.documentElement.scrollWidth - innerWidth,
-          // Two pages with many fields may scroll; everything else has to fit.
-          tooHigh: /^\/(account|invitations)/.test(location.pathname) ? 0 : document.documentElement.scrollHeight - innerHeight,
+          // Two pages with many fields may scroll. Everywhere else the form has to fit, and on a wide screen the chart below it too.
+          tooHigh: /^\/(account|invitations)/.test(location.pathname)
+            ? 0
+            : Math.max(
+                (document.querySelector('.column')?.getBoundingClientRect().bottom ?? Infinity) - box.top,
+                innerWidth < 600 ? 0 : document.documentElement.scrollHeight - innerHeight,
+                0,
+              ),
         };
       });
       expect(found, name).toEqual({ bottom: 0, height: 32, onTop: true, fits: true, tooWide: 0, tooHigh: 0 });
@@ -151,16 +157,12 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   const press = async (...keys: string[]): Promise<void> => {
     for (const key of keys) await page.keyboard.press(key);
   };
-  // From 900 px the big mark of the brand side stands for the one in the header.
-  const wide = (page.viewportSize()?.width ?? 0) >= 900;
   await page.goto('/sign-in');
   await expect(page.locator('#login')).toBeFocused();
   await page.locator('.skip-link').focus();
   await press('Tab');
-  if (!wide) {
-    await expect(page.locator('.brand')).toBeFocused();
-    await press('Tab');
-  }
+  await expect(page.locator('.brand')).toBeFocused();
+  await press('Tab');
   await expect(page.locator('.lang-button')).toBeFocused();
   await press('Tab');
   await expect(page.locator('.theme-button')).toBeFocused();
@@ -172,10 +174,6 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   await expect(page.locator('.theme-button')).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.theme-button')).toBeFocused();
   await press('Tab');
-  if (wide) {
-    await expect(page.locator('.brand-big')).toBeFocused();
-    await press('Tab');
-  }
   await expect(page.locator('#login')).toBeFocused();
   await page.keyboard.type('owner');
   await press('Tab');

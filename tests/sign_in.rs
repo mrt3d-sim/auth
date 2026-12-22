@@ -354,19 +354,18 @@ async fn pages_have_safe_headers_and_a_new_nonce_each_time() {
 }
 
 #[tokio::test]
-async fn pages_without_an_account_show_the_project_from_this_service() {
+async fn pages_without_an_account_say_what_the_project_is_and_draw_the_chart() {
     let mut browser = Browser::new(&router(&unreachable_pool()));
     for path in ["/sign-in", "/forgot", "/signed-out", "/nope"] {
         let page = browser.get(path).await.text;
-        assert!(page.contains(r#"class="brand-side""#), "{path}");
-        assert!(page.contains(r#"src="/assets/station.jpg""#), "{path}");
-        assert!(page.contains("Simulasi Stasiun 3D"), "{path}");
+        assert!(page.contains("Stasiun bawah tanah Bundaran HI"), "{path}");
+        assert!(
+            page.contains(r#"<div class="tracks" aria-hidden="true">"#),
+            "{path}"
+        );
+        // The style of the page may only come from its files, so an attribute would do nothing.
+        assert!(!page.contains(" style="), "{path}");
     }
-    let still = browser.get("/assets/station.jpg").await;
-    assert_eq!(
-        (still.status, still.header("content-type")),
-        (200, "image/jpeg")
-    );
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
-{% extends "split.html" %}
+{% extends "front.html" %}
 {% import "controls.html" as controls %}
-{% block card %}
+{% block column %}
   <h1>{{ i18n::tr("sign_in.title") }}</h1>
   <p class="muted">{{ i18n::tr("sign_in.intro") }}</p>
   {% include "problem.html" %}
@@ -18,6 +18,5 @@
     <button class="btn btn-google" name="intent" value="sign_in">{{ icons::google(20) }}{{ i18n::tr("google.sign_in") }}</button>
   </form>
   {% endif %}
-  <p class="foot"><a href="{{ forgot }}">{{ i18n::tr("sign_in.forgot") }}</a></p>
-  <p class="muted note">{{ i18n::tr("sign_in.accounts") }}</p>
+  <p class="foot"><span>{{ i18n::tr("sign_in.accounts") }}</span><a href="{{ forgot }}">{{ i18n::tr("sign_in.forgot") }}</a></p>
 {% endblock %}

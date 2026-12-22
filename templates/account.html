@@ -8,7 +8,7 @@
 {% call controls::credentials(id, "current", i18n::tr("credentials.current"), "current-password", false, false, false, false) %}{% endcall %}
 {% endmacro %}
 {% block main %}
-<div class="card wide">
+<div class="account">
   <p class="back"><a class="btn" href="{{ back }}" data-app>{{ icons::icon("back", 16) }}{{ i18n::tr("signed_out.back") }}</a></p>
   <h1>{{ i18n::tr("account.title") }}</h1>
   <p class="muted">{{ i18n::tr("account.intro") }}</p>
