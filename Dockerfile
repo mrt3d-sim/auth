@@ -11,13 +11,14 @@ FROM chef AS build
 COPY --from=plan /src/recipe.json ./
 RUN cargo chef cook --release --locked
 COPY . .
-RUN cargo build --release --locked
+# Without `target`, the cache in CI keeps only the layer with the dependencies.
+RUN cargo build --release --locked && mv target/release/auth /auth && rm -r target
 
 FROM alpine:3.23.3
 # The folder is for a signing key that the service makes when none is set. It is in no volume on purpose.
 RUN adduser -D -H -u 10001 auth && install -d -o auth -m 700 /var/lib/auth
 ENV AUTH_KEY_FILE=/var/lib/auth/signing-key
-COPY --from=build /src/target/release/auth /auth
+COPY --from=build /auth /auth
 USER auth
 EXPOSE 8083 9083
 ENTRYPOINT ["/auth"]
