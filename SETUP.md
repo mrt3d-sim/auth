@@ -120,7 +120,7 @@ With only one of the two set, the service does not start and says so.
 
 ## 6. Hosting
 
-The service can be hosted: CI publishes its image for each green commit on `main` (README, Run it). Whoever runs it for others
+The service can be hosted: CI publishes its image for each green commit on `main` that changes more than documents (README, Run it). Whoever runs it for others
 needs this:
 
 1. **TLS at a reverse proxy.** `AUTH_PUBLIC_ORIGIN` and every origin in `AUTH_ALLOWED_ORIGINS` must use `https`; the service
