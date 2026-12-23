@@ -87,7 +87,7 @@ The full stack (simulator, api, cms, web and the others) starts with `make up` i
 | `AUTH_ADMIN_URL` | `http://localhost:8082/admin` | Start page for people who may do more than control the simulation |
 | `AUTH_HOME_URL` | `http://localhost:5173/` | Start page for everybody else |
 | `AUTH_LANDING_URL` | `http://localhost:4321/` | Where the mark in the header leads: the landing page |
-| `AUTH_COOKIE_DOMAIN` | none | The domain that all hosted apps share |
+| `AUTH_COOKIE_DOMAIN` | none | The domain that all hosted apps share. The access token and `mrt3d_prefs` are cookies of this domain |
 | `AUTH_SIGNING_KEY` | none | A value of `auth key generate`. Required here or in `AUTH_KEY_FILE`, except in development |
 | `AUTH_KEY_FILE` | none; in the image `/var/lib/auth/signing-key` | File with such a value, for example on a volume. In development the service saves the key it made there. The key then survives a restart, and `auth token mint` can use it |
 | `AUTH_DEV_MODE` | `false` | `true`: the service makes a signing key when it has none. Without a key file, that key lasts until the service stops. Only for one machine; never set it where the service is hosted |
@@ -148,6 +148,10 @@ service made goes away with its container.
 - The server renders HTML in Indonesian and English, light and dark, down to 390 px.
 - The pages work without JavaScript. A small script adds the language, theme and account menus and the button that shows what
   is typed.
+- **Language and theme** are one choice for every app of the site. They stand in the cookie `mrt3d_prefs`, for example
+  `theme=dark&lang=en`, which the scripts of all apps read and write; nothing else depends on it. An address can name them:
+  `?theme=light|dark|system` and `?lang=id|en` on a page, on `/v1/session/resume` or on `/v1/session/sign-out`. `auth` keeps
+  them with every answer, also with a redirect, and gives them back to the app. A page that is only shown writes nothing.
 
 **Links for invitations and new credentials**
 

@@ -173,7 +173,9 @@ needs this:
    Let only Caddy reach nginx, and only nginx and the other services reach `auth`. The setting of `auth` stays the same.
 4. **A domain for nothing else.** Every host below `AUTH_COOKIE_DOMAIN` gets the access cookie and can set one. So give the
    apps their own sub-domain: for example `auth.sim.example.org` and `cms.sim.example.org`, with
-   `AUTH_COOKIE_DOMAIN=sim.example.org`. Never use `example.org` while a blog or a mailing tool lives there.
+   `AUTH_COOKIE_DOMAIN=sim.example.org`. Never use `example.org` while a blog or a mailing tool lives there. Put every
+   app directly below that domain, and only the landing page on the domain itself: the scripts of the pages take the host
+   name without its first part as the domain of the cookie with language and theme.
 5. **Mail with TLS.** Set `AUTH_SMTP_URL=smtps://<user>:<key>@<host>:465`, or
    `smtp://<user>:<key>@<host>:587?tls=required`. Percent-encode user and key (`@` is `%40`, `/` is `%2F`). A public authority
    must have signed the certificate of the server; the image brings the roots. The admin waits up to 8 s for the mail server,
