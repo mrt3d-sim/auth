@@ -152,6 +152,7 @@ service made goes away with its container.
   `theme=dark&lang=en`, which the scripts of all apps read and write; nothing else depends on it. An address can name them:
   `?theme=light|dark|system` and `?lang=id|en` on a page, on `/v1/session/resume` or on `/v1/session/sign-out`. `auth` keeps
   them with every answer, also with a redirect, and gives them back to the app. A page that is only shown writes nothing.
+  Other choices that the apps keep in the cookie, such as `text=large`, stay in it. An address cannot add one.
 
 **Links for invitations and new credentials**
 
