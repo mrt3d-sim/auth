@@ -4,6 +4,8 @@ Identity service of MRT3D Sim, in Rust: one sign-in for the apps that need an ac
 
 > **Concept/demo — not an official MRT Jakarta product. All operational data is simulated.**
 
+See it live: <https://mrt3d.didapatria.com>. Watching needs no account.
+
 ## What it is
 
 MRT3D Sim is a concept demo: a 3D simulation of an MRT Jakarta station (Bundaran HI). Most of it is open to everybody. You
@@ -35,7 +37,7 @@ How it fits:
 ## Status
 
 These parts work: accounts on the command line, sign-in, sessions, tokens, the public keys, the gRPC interface for the admin,
-invitations and set-up links by mail, the account page, events, the audit log, and sign-in with Google.
+invitations and set-up links by mail, the account page with a picture, events, the audit log, and sign-in with Google.
 
 Sign-in with Google is tested only against a provider of our own, never against Google itself.
 
@@ -175,6 +177,11 @@ service made goes away with its container.
 
 - Everybody who is signed in can change their display name, address, credentials and Google account. They also see their
   open sessions and can end the other ones.
+- **Picture:** a person can upload a PNG, JPEG or WebP of at most 1.5 MB. While a Google account is linked, its picture is
+  shown instead, and each sign-in with Google brings the current one. `auth` crops every picture to a square of at most 256 px,
+  drops the metadata and serves it itself, so no app loads anything from Google.
+- **GitHub e-mail for commits:** the address that `cms` writes as the author when this person publishes. Only a GitHub noreply
+  address is accepted.
 - A change of address or credentials asks for the current credentials. New credentials end all other sessions.
 - People change their own address only here, and nobody can make a set-up link for themselves. So an open session alone never
   leads to new credentials.
@@ -196,7 +203,7 @@ service made goes away with its container.
 - Google signs in an account that is linked, and never makes one. Somebody with an unknown Google account sees a short
   explanation, and nothing about that account is stored.
 - To link an account, a person needs its credentials, an invitation or a set-up link. With an invitation, the address that
-  Google has verified must be the invited one. `auth` stores only `sub`.
+  Google has verified must be the invited one. `auth` stores only `sub` and a copy of the profile picture.
 - Unlinking also asks for the credentials and ends all other sessions. It is refused when Google is the last way in.
 - An account with only Google has no credentials to ask for. Within 15 minutes after a sign-in with Google, its person can
   still do what would need them, such as choosing the first ones.
@@ -267,10 +274,11 @@ What `auth.audit_log.action` can be; the admin has a text for each.
 | Action | When |
 |---|---|
 | `user.created` | A new account |
-| `user.updated` | Display name or address, changed by an admin or on the account page. A person's own new address, when they confirm it |
+| `user.updated` | Display name, address or the e-mail for commits, changed by an admin or on the account page. A person's own new address, when they confirm it |
 | `user.roles_changed` | With `added` and `removed` |
 | `user.disabled`, `user.enabled`, `user.deleted` | Status. A deleted account keeps its username and its rows |
 | `user.credentials_changed` | On the account page, by a set-up link or on the command line. With `removed` when a set-up link left only Google |
+| `user.avatar_set`, `user.avatar_removed` | A new picture, uploaded or from Google; a picture removed |
 | `user.google_linked`, `user.google_unlinked` | On the account page or by a set-up link; linked also by an invitation |
 | `setup_link.created` | By an admin, or on `/forgot` (then without an actor) |
 | `role.created`, `role.renamed`, `role.deleted` | Roles |
@@ -311,6 +319,9 @@ The contract lives in the private companion repo `platform` (members only) and i
 `e2e/` tests the real image in Chromium at three sizes, and in WebKit for the sign-in flow and Google. A small app on another
 port and a provider that plays Google take part. The tests cover the way to an app and back, invitations and links by mail,
 use without JavaScript and by keyboard, and axe on every page.
+
+A push to `main` takes about 5 minutes in CI (December 2026). One that changes only documents skips the image, the browser tests
+and publishing; the Rust tests still run.
 
 ## Licence
 
