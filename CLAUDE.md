@@ -83,6 +83,7 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 - README and other docs carry "Concept/demo — not an official MRT Jakarta product. All operational data is simulated." (decision 204).
 - Actions in CI are pinned by commit SHA with a version comment.
 - Conventional Commits (`feat(scope):`, `fix:`, `chore:`, `docs:`), subject under 72 characters, one logical change per commit, no `Co-Authored-By`.
+- Changes reach `main` by a pull request (owner, 2026-12-24), which replaces "push to `main`" in older rules: one branch per topic; `gh pr create --assignee @me` with what, why, evidence and before/after; an independent reviewer agent comments and its findings are mended; with green CI a merge commit, then the branch is deleted. Small useful PRs, never a force-push; on conflicts merge `main` into the branch.
 - Public repo. CI publishes each green commit on `main` to GHCR (decision 310); the hosted stack is in `platform/deploy` (ADR 0015).
 
 ## Requirements
