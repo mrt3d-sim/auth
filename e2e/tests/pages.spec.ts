@@ -237,5 +237,5 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   await press('Tab');
   await expect(page.locator('form .btn-primary')).toBeFocused();
   await press('Enter');
-  await page.waitForURL(`${stack.app}/admin`);
+  await page.waitForURL(`${stack.app}/admin?theme=dark`);
 });

@@ -11,8 +11,12 @@ const call = (page: Page, url: string, method: string): Promise<{ status: number
     [url, method],
   );
 
-/** From the app to the sign-in page and back, then out. Also what a person does without JavaScript. */
-async function roundTrip(page: Page, stack: Stack): Promise<void> {
+/**
+ * From the app to the sign-in page and back, then out. Also what a person does without JavaScript. `chosen`: what somebody
+ * chose before, which goes back to the app too.
+ */
+async function roundTrip(page: Page, stack: Stack, chosen = ''): Promise<void> {
+  const back = `${stack.app}/view?a=1&b=2${chosen}#part`;
   await page.goto(`${stack.app}/view`);
   expect(stack.seen.at(-1)).not.toContain('mrt3d_access');
   await page.getByRole('link', { name: 'Sign in' }).click();
@@ -24,14 +28,14 @@ async function roundTrip(page: Page, stack: Stack): Promise<void> {
   await expect(page.locator('#login')).toHaveValue('operator');
   await expect(page.locator('#password')).toHaveValue('');
   await fillSignIn(page, 'operator');
-  await page.waitForURL(`${stack.app}/view?a=1&b=2#part`);
+  await page.waitForURL(back);
   // The app gets the access token and never the refresh token.
   expect(stack.seen.at(-1)).toContain('mrt3d_access');
   expect(stack.seen.at(-1)).not.toContain('mrt3d_refresh');
 
   // Signed in already: straight back.
   await page.getByRole('link', { name: 'Sign in' }).click();
-  await page.waitForURL(`${stack.app}/view?a=1&b=2#part`);
+  await page.waitForURL(back);
 }
 
 async function signOut(page: Page, stack: Stack): Promise<void> {
@@ -131,6 +135,6 @@ test.describe('without JavaScript', () => {
     await page.waitForURL(`${stack.app}/view?a=1&b=2&lang=en#part`);
     await signOut(page, stack);
 
-    await roundTrip(page, stack);
+    await roundTrip(page, stack, '&lang=en');
   });
 });
