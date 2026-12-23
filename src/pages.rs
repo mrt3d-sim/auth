@@ -36,8 +36,9 @@ pub const HEAD_SCRIPT: &str = include_str!("head.js");
 #[derive(Default)]
 pub struct Visitor {
     lang: Lang,
-    /// What the address names. It goes on to the app (decision 144).
-    pub named: Prefs,
+    /// What counts now: the address, then the cookie. It goes on to the app (decision 144), whose own address may name
+    /// an older choice when a browser asks for a page again.
+    pub prefs: Prefs,
     /// Checked.
     pub return_to: Option<Url>,
     /// For the header only, as the access token says it: no page waits for the database to show a name.
@@ -55,9 +56,10 @@ pub struct Visitor {
 
 impl Visitor {
     fn new(app: &App, query: &str, headers: &HeaderMap) -> Self {
+        let prefs = Prefs::of(query, headers);
         let mut visitor = Self {
-            lang: Prefs::of(query, headers).lang.unwrap_or_default(),
-            named: Prefs::named(query),
+            lang: prefs.lang.unwrap_or_default(),
+            prefs,
             person: claims(app, headers).map(Person::from),
             ..Self::default()
         };
@@ -106,7 +108,7 @@ impl Visitor {
         if let Some(app_url) = &mut visitor.return_to
             && app_url.origin().ascii_serialization() != app.config.public_origin
         {
-            visitor.named.add_to(app_url);
+            visitor.prefs.add_to(app_url);
         }
         visitor
     }
@@ -123,7 +125,7 @@ impl Visitor {
             } else {
                 app.config.home_url.clone()
             };
-            self.named.add_to(&mut start);
+            self.prefs.add_to(&mut start);
             start
         })
     }

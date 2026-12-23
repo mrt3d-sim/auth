@@ -41,6 +41,8 @@ function handOver(name, value) {
     return url.href;
   };
   for (const field of document.querySelectorAll('input[name=return_to]')) field.value = changed(field.value);
+  // A new tab opens without the click below.
+  for (const link of document.querySelectorAll('a[data-app]')) link.href = changed(link.href);
   for (const link of document.querySelectorAll('a[href*="return_to="]')) {
     const url = new URL(link.href);
     const to = url.searchParams.get('return_to');

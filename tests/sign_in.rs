@@ -408,8 +408,15 @@ async fn language_and_return_address_survive_without_scripts() {
     assert!(answer.text.contains(FIELD) && !answer.text.contains(r#""><script>"#));
 
     let page = browser.get(&format!("/signed-out?{SENT}")).await.text;
-    assert!(page.contains(r#"href="http://localhost:5174/?a=b&#38;c=d""#));
-    assert!(page.contains(&format!(r#"href="/sign-in?{SENT}""#)));
+    let back = r#"href="http://localhost:5174/?a=b&#38;c=d&#38;theme=dark&#38;lang=en""#;
+    let again = format!(r#"href="/sign-in?{SENT}%26theme%3Ddark%26lang%3Den""#);
+    assert!(page.contains(back) && page.contains(&again), "{page}");
+    // After Back, a browser asks for an address again that names an older choice: the cookie counts.
+    let old = "/sign-in?return_to=http%3A%2F%2Flocalhost%3A5174%2F%3Ftheme%3Dlight%26lang%3Did";
+    let answer = browser.get(old).await;
+    let field = r#"value="http://localhost:5174/?theme=dark&#38;lang=en""#;
+    assert!(answer.text.contains(field), "{}", answer.text);
+    assert!(answer.set_cookies().is_empty());
     let page = browser
         .get("/signed-out?return_to=http://example.org")
         .await;

@@ -160,6 +160,13 @@ test('language and theme: menus, addresses from the other apps, and no flash', a
   await page.locator('.theme-button').click();
   await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText('Dark', { useInnerText: true });
 
+  // An address from the history may name an older choice: the cookie counts. The link follows the menu, for a new tab.
+  await page.goto(`/signed-out?return_to=${encodeURIComponent(`${stack.app}/view?theme=light&lang=id`)}`);
+  const link = page.locator('a.btn[data-app]');
+  await expect(link).toHaveAttribute('href', `${stack.app}/view?theme=dark&lang=en`);
+  await pick('theme', 'Light');
+  await expect(link).toHaveAttribute('href', `${stack.app}/view?theme=light&lang=en`);
+
   // Before the first paint: the head script has run when the body starts.
   await page.addInitScript(() => {
     new MutationObserver((_, observer) => {

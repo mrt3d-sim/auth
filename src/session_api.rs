@@ -238,7 +238,7 @@ pub async fn sign_out(
     let mut return_to =
         return_to.and_then(|text| return_to::checked(&text, &app.config.allowed_origins));
     if let Some(app_url) = &mut return_to {
-        visitor.named.add_to(app_url);
+        visitor.prefs.add_to(app_url);
     }
 
     let session = claims(&app, &headers).map(|claims| claims.sid);
