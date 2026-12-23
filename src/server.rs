@@ -20,6 +20,7 @@ use crate::{
     account_page::{self, CONFIRM},
     assets, avatars,
     config::Config,
+    cookies::{self, Prefs},
     events::Events,
     google::Google,
     google_pages::{self, CALLBACK},
@@ -160,11 +161,6 @@ pub fn router(app: App) -> Router {
     });
     Router::new()
         .route("/", get(Redirect::to("/sign-in")))
-        .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz))
-        .route("/.well-known/jwks.json", get(session_api::key_set))
-        .route("/assets/{name}", get(assets::asset))
-        .route("/avatars/{file}", get(avatars::serve))
         .route("/sign-in", get(pages::sign_in_page).post(pages::sign_in))
         .route("/signed-out", get(pages::signed_out))
         .route(
@@ -196,14 +192,34 @@ pub fn router(app: App) -> Router {
         .route("/account/avatar/remove", post(account_page::remove_avatar))
         .route("/v1/session/resume", get(session_api::resume))
         .route("/v1/session/sign-out", post(session_api::sign_out))
-        .merge(for_scripts)
         .merge(with_google)
         .fallback(pages::not_found)
+        .layer(middleware::from_fn_with_state(app.clone(), keep_prefs))
+        // From here on no pages, and nothing is kept.
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
+        .route("/.well-known/jwks.json", get(session_api::key_set))
+        .route("/assets/{name}", get(assets::asset))
+        .route("/avatars/{file}", get(avatars::serve))
+        .merge(for_scripts)
         .layer(DefaultBodyLimit::max(8 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), known_origin))
         .layer(middleware::from_fn(safe_headers))
         .with_state(app)
         .layer(middleware::from_fn(log::own_request_id))
+}
+
+/// Middleware: the theme and the language that an address names are kept with every answer, also with a redirect, which
+/// leads to an address without them (decision 582).
+async fn keep_prefs(State(app): State<App>, request: Request, next: Next) -> Response {
+    let query = request.uri().query().unwrap_or_default();
+    let named = Prefs::named(query) != Prefs::default();
+    let prefs = Prefs::of(query, request.headers());
+    let mut response = next.run(request).await;
+    if named {
+        cookies::set_prefs(&mut response, &app.config, &prefs);
+    }
+    response
 }
 
 /// Middleware: a request that can change something must come from a page of this service or of an app.

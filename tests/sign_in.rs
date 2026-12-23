@@ -11,6 +11,13 @@ use common::{
 use tokio::time::{advance, pause, resume};
 
 const WRONG: &str = "wrong horse battery";
+const HOSTED: &[(&str, &str)] = &[
+    ("AUTH_PUBLIC_ORIGIN", "https://auth.example.org"),
+    ("AUTH_ALLOWED_ORIGINS", "https://app.example.org"),
+    ("AUTH_ADMIN_URL", "https://app.example.org/admin"),
+    ("AUTH_HOME_URL", "https://app.example.org/"),
+    ("AUTH_COOKIE_DOMAIN", "example.org"),
+];
 
 #[tokio::test]
 async fn signs_in_with_safe_cookies_and_goes_where_it_should() {
@@ -84,17 +91,7 @@ async fn cookies_are_secure_when_the_service_is() {
     let Some((db, pool)) = TestDb::with_accounts("secure").await else {
         return;
     };
-    let app = router_with(
-        &pool,
-        &[
-            ("AUTH_PUBLIC_ORIGIN", "https://auth.example.org"),
-            ("AUTH_ALLOWED_ORIGINS", "https://app.example.org"),
-            ("AUTH_ADMIN_URL", "https://app.example.org/admin"),
-            ("AUTH_HOME_URL", "https://app.example.org/"),
-            ("AUTH_COOKIE_DOMAIN", "example.org"),
-        ],
-    );
-    let mut browser = Browser::new(&app);
+    let mut browser = Browser::new(&router_with(&pool, HOSTED));
     browser.origin = Some("https://auth.example.org".into());
     let answer = browser.sign_in("otto", RIGHT).await;
     let end = |cookie: &str| cookie.split_once(';').unwrap().1.to_owned();
@@ -385,7 +382,7 @@ async fn language_and_return_address_survive_without_scripts() {
     let answer = browser.get(&format!("/sign-in?lang=en&{SENT}")).await;
     assert_eq!(
         answer.set_cookies(),
-        ["lang=en; Path=/; SameSite=Lax; Max-Age=31536000"]
+        ["mrt3d_prefs=lang=en; Path=/; SameSite=Lax; Max-Age=31536000"]
     );
     // Decision 144: the app gets the language back that was chosen here, with or without a link inside its page.
     const CHOSEN: &str = r#"value="http://localhost:5174/?a=b&#38;c=d&#38;lang=en""#;
@@ -395,8 +392,9 @@ async fn language_and_return_address_survive_without_scripts() {
     assert!(page.text.contains(both), "{}", page.text);
     browser.get("/sign-in?lang=en").await;
     assert!(answer.text.contains("<title>Sign in · MRT3D Sim</title>"));
-    // The cookie holds; nonsense changes nothing.
-    let answer = browser.get("/sign-in?lang=fr").await;
+    // The cookie holds, also what this address did not name; nonsense changes nothing.
+    assert_eq!(browser.cookie("mrt3d_prefs"), "theme=dark&lang=en");
+    let answer = browser.get("/sign-in?theme=sim&lang=fr").await;
     assert!(answer.text.contains(r#"<html lang="en""#) && answer.set_cookies().is_empty());
 
     // The refused form keeps it too, and text that is markup stays text.
@@ -417,4 +415,92 @@ async fn language_and_return_address_survive_without_scripts() {
         .await;
     assert!(page.text.contains(r#"href="http://localhost:5173/""#));
     assert!(!page.text.contains("example.org"));
+}
+
+/// What an app adds to an address here, and what a hosted service answers to it.
+const NAMED: &str = "theme=dark&lang=en";
+const KEPT: &str = "mrt3d_prefs=theme=dark&lang=en; Path=/; Domain=example.org; SameSite=Lax; Secure; Max-Age=31536000";
+
+/// Decision 582: on the way to a page there are redirects, and none may lose what the address named.
+#[tokio::test]
+async fn theme_and_language_of_an_app_survive_an_ended_session() {
+    let Some((db, pool)) = TestDb::with_accounts("prefs").await else {
+        return;
+    };
+    let app = router_with(&pool, HOSTED);
+    const BACK: &str = "https://app.example.org/view";
+    // The dashboard sends people to the sign-in page, the admin to `resume`.
+    for (path, redirects) in [("/sign-in", 2), ("/v1/session/resume", 1)] {
+        let mut browser = Browser::new(&app);
+        for name in ["mrt3d_access", "__Host-mrt3d_refresh"] {
+            let old = ("old".into(), "/".into());
+            browser.cookies.insert(name.into(), old);
+        }
+        let first = format!("{path}?{NAMED}&return_to={BACK}");
+        let mut answer = browser.get(&first).await;
+        assert_eq!(answer.set_cookies().last(), Some(&KEPT), "{path}");
+        for _ in 0..redirects {
+            let to = answer.location().to_owned();
+            answer = browser.get(&to).await;
+        }
+        assert!(answer.text.contains(r#"<html lang="en""#), "{path}");
+        assert!(answer.text.contains("Your session has ended."), "{path}");
+        let field = format!(r#"name="return_to" value="{BACK}?theme=dark&#38;lang=en""#);
+        assert!(answer.text.contains(&field), "{}", answer.text);
+        // This address names nothing, and a page that is only shown keeps nothing.
+        assert!(answer.set_cookies().is_empty(), "{path}");
+    }
+
+    let mut browser = Browser::new(&app);
+    browser.origin = Some("https://auth.example.org".into());
+    browser.sign_in("otto", RIGHT).await.location();
+    // Whoever is signed in goes on, with both, also when no app sent them.
+    for path in ["/sign-in", "/v1/session/resume"] {
+        let answer = browser.get(&format!("{path}?{NAMED}")).await;
+        let to = "https://app.example.org/?theme=dark&lang=en";
+        assert_eq!(answer.location(), to, "{path}");
+    }
+    browser.cookies.remove("mrt3d_prefs");
+    browser.origin = Some("https://app.example.org".into());
+    let sign_out = format!("/v1/session/sign-out?{NAMED}");
+    let answer = browser.post(&sign_out, &[("return_to", BACK)]).await;
+    let to = answer.location().to_owned();
+    assert_eq!(answer.set_cookies().last(), Some(&KEPT));
+    let page = browser.get(&to).await.text;
+    let link = format!(r#"href="{BACK}?theme=dark&#38;lang=en" data-app"#);
+    assert!(page.contains(r#"<html lang="en""#) && page.contains(&link));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn every_page_keeps_the_theme_and_the_language_of_its_address_and_nothing_else_does() {
+    let mut browser = Browser::new(&router_with(&unreachable_pool(), HOSTED));
+    for (path, status) in [
+        ("/", 303),
+        ("/sign-in", 200),
+        ("/signed-out", 200),
+        ("/forgot", 200),
+        ("/account", 303),
+        ("/setup/a", 503),
+        ("/nope", 404),
+    ] {
+        let answer = browser.get(&format!("{path}?{NAMED}")).await;
+        let kept = answer.set_cookies();
+        assert_eq!((answer.status, kept), (status, vec![KEPT]), "{path}");
+    }
+    for path in [
+        "/healthz",
+        "/readyz",
+        "/.well-known/jwks.json",
+        "/assets/app.css",
+        "/avatars/a.jpg",
+        "/v1/session",
+    ] {
+        let answer = browser.get(&format!("{path}?{NAMED}")).await;
+        assert!(answer.set_cookies().is_empty(), "{path}");
+    }
+    // Nor does a request that the origin check refuses.
+    browser.origin = Some("https://example.com".into());
+    let answer = browser.post(&format!("/sign-in?{NAMED}"), &[]).await;
+    assert_eq!((answer.status, answer.set_cookies().len()), (403, 0));
 }

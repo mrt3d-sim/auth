@@ -20,13 +20,13 @@ use crate::{
     accounts::{self, Person},
     audit,
     client::Client,
-    cookies, hash,
+    cookies::{self, Prefs},
+    hash,
     i18n::{self, Lang},
     icons,
     limit::{Step, Taken},
-    return_to,
     session::{self, Session, hex, sha256},
-    session_api::{Visit, address, claims, start_page, with_session},
+    session_api::{Visit, address, claims, with_session},
 };
 
 /// Runs before any style; `base.html` has it inline.
@@ -36,8 +36,8 @@ pub const HEAD_SCRIPT: &str = include_str!("head.js");
 #[derive(Default)]
 pub struct Visitor {
     lang: Lang,
-    /// The address names the language, so the answer keeps it.
-    chosen: bool,
+    /// What the address names. It goes on to the app (decision 144).
+    pub named: Prefs,
     /// Checked.
     pub return_to: Option<Url>,
     /// For the header only, as the access token says it: no page waits for the database to show a name.
@@ -56,24 +56,13 @@ pub struct Visitor {
 impl Visitor {
     fn new(app: &App, query: &str, headers: &HeaderMap) -> Self {
         let mut visitor = Self {
+            lang: Prefs::of(query, headers).lang.unwrap_or_default(),
+            named: Prefs::named(query),
             person: claims(app, headers).map(Person::from),
             ..Self::default()
         };
-        if let Some(lang) = cookies::read(headers, cookies::LANG).and_then(Lang::parse) {
-            visitor.lang = lang;
-        }
-        let mut theme = None;
         for (name, value) in form_urlencoded::parse(query.as_bytes()) {
             match &*name {
-                "lang" => {
-                    if let Some(lang) = Lang::parse(&value) {
-                        (visitor.lang, visitor.chosen) = (lang, true);
-                    }
-                }
-                "theme" => {
-                    let known = ["light", "dark", "system"];
-                    theme = known.into_iter().find(|known| *known == value);
-                }
                 "return_to" => visitor.return_to = app.config.return_to(&value),
                 "problem" => {
                     let known = [
@@ -113,22 +102,30 @@ impl Visitor {
                 _ => {}
             }
         }
-        // Decision 144: an app that sent them, or a link without JavaScript that set the language, gets them back.
+        // An app that sent them, or a link without JavaScript that set the language, gets them back.
         if let Some(app_url) = &mut visitor.return_to
             && app_url.origin().ascii_serialization() != app.config.public_origin
         {
-            let lang = visitor.chosen.then(|| visitor.lang.code());
-            for (name, value) in [("theme", theme), ("lang", lang)] {
-                if let Some(value) = value {
-                    return_to::set(app_url, name, value);
-                }
-            }
+            visitor.named.add_to(app_url);
         }
         visitor
     }
 
     pub fn return_to(&self) -> Option<&str> {
         self.return_to.as_ref().map(Url::as_str)
+    }
+
+    /// Where a person goes who is signed in: back, or, when no app sent them, to their start page.
+    pub fn onward(&self, app: &App, person: &Person) -> Url {
+        self.return_to.clone().unwrap_or_else(|| {
+            let mut start = if person.uses_admin() {
+                app.config.admin_url.clone()
+            } else {
+                app.config.home_url.clone()
+            };
+            self.named.add_to(&mut start);
+            start
+        })
     }
 }
 
@@ -216,9 +213,6 @@ pub fn render<T: Template>(
     set(header::CONTENT_SECURITY_POLICY, &policy);
     // With less, a browser sends `Origin: null` with a form, and the origin check refuses it.
     set(header::REFERRER_POLICY, "strict-origin");
-    if visitor.chosen {
-        cookies::set_lang(&mut response, &app.config, visitor.lang.code());
-    }
     response
 }
 
@@ -259,16 +253,14 @@ pub async fn sign_in_page(
     visitor: Visitor,
     headers: HeaderMap,
 ) -> Response {
-    let return_to = visitor.return_to();
     match Visit::of(&app, &headers).await {
         None => unavailable(&app, &visitor),
         Some(Visit::SignedIn(actor, _)) => {
-            let start = start_page(&app, &actor.person).as_str();
-            Redirect::to(return_to.unwrap_or(start)).into_response()
+            Redirect::to(visitor.onward(&app, &actor.person).as_str()).into_response()
         }
         // Once only: with a problem, the browser comes from there.
         Some(Visit::Renewable) if visitor.problem.is_none() => {
-            let resume = address("/v1/session/resume", &[("return_to", return_to)]);
+            let resume = address("/v1/session/resume", &[("return_to", visitor.return_to())]);
             Redirect::to(&resume).into_response()
         }
         Some(_) => show_sign_in(&app, &visitor, StatusCode::OK, "", visitor.problem),
@@ -309,9 +301,8 @@ pub fn signed_in(
     hash: Option<&str>,
     to: Option<&str>,
 ) -> Response {
-    let start = start_page(app, &session.person).as_str();
-    let to = to.or(visitor.return_to()).unwrap_or(start);
-    let mut response = Redirect::to(to).into_response();
+    let onward = visitor.onward(app, &session.person);
+    let mut response = Redirect::to(to.unwrap_or(onward.as_str())).into_response();
     if let Some(hash) = hash {
         cookies::set_device(&mut response, &app.config, &device(hash));
     }

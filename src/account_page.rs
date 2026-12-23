@@ -31,7 +31,7 @@ use crate::{
         throttled, unavailable, user_agent,
     },
     session::{self, Listed, Which, sha256},
-    session_api::{Visit, address, start_page},
+    session_api::{Visit, address},
 };
 
 pub const CONFIRM: &str = "/account/confirm/{code}";
@@ -163,7 +163,7 @@ async fn show(
     let Some(Ok((user, sessions, fresh, waiting, avatar))) = app.judged(read).await else {
         return unavailable(app, visitor);
     };
-    let start = start_page(app, &actor.person).as_str();
+    let back = visitor.onward(app, &actor.person);
     render(app, visitor, status, "account.title", |frame| Account {
         // A refused form has another address, which a link cannot open.
         frame: Frame {
@@ -192,7 +192,7 @@ async fn show(
         sessions: &sessions,
         current: actor.session,
         return_to: visitor.return_to(),
-        back: visitor.return_to().unwrap_or(start),
+        back: back.as_str(),
         done: visitor.done,
         problem,
         google: app.google.is_some(),

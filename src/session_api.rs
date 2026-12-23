@@ -15,7 +15,6 @@ use url::{Url, form_urlencoded};
 use crate::{
     App,
     access::Actor,
-    accounts::Person,
     cookies,
     keys::Claims,
     pages::{self, Visitor},
@@ -65,15 +64,6 @@ impl Visit {
                 Self::SignedIn(Box::new(Actor { person, session }), expires_at)
             }
         })
-    }
-}
-
-/// Where a person goes who was sent by no app.
-pub fn start_page<'a>(app: &'a App, person: &Person) -> &'a Url {
-    if person.uses_admin() {
-        &app.config.admin_url
-    } else {
-        &app.config.home_url
     }
 }
 
@@ -224,8 +214,8 @@ pub async fn resume(State(app): State<App>, visitor: Visitor, headers: HeaderMap
             response
         }
         Some(Refreshed::Yes(session)) => {
-            let start = start_page(&app, &session.person).as_str();
-            let response = Redirect::to(return_to.unwrap_or(start)).into_response();
+            let onward = visitor.onward(&app, &session.person);
+            let response = Redirect::to(onward.as_str()).into_response();
             with_session(&app, &session, response)
                 .unwrap_or_else(|| pages::internal(&app, &visitor))
         }
@@ -245,8 +235,11 @@ pub async fn sign_out(
 ) -> Response {
     // Whatever the form says, the person wants to be signed out.
     let return_to = form.ok().and_then(|Form(form)| form.return_to);
-    let return_to =
+    let mut return_to =
         return_to.and_then(|text| return_to::checked(&text, &app.config.allowed_origins));
+    if let Some(app_url) = &mut return_to {
+        visitor.named.add_to(app_url);
+    }
 
     let session = claims(&app, &headers).map(|claims| claims.sid);
     let refresh = cookies::read(&headers, cookies::refresh_name(&app.config));

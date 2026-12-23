@@ -8,6 +8,7 @@ const current = {
 };
 
 function store(name, value) {
+  sharePref(name, value);
   try {
     localStorage.setItem(name, value);
   } catch {
@@ -19,7 +20,6 @@ const apply = {
   lang(value) {
     html.lang = value;
     document.title = value === 'id' ? html.dataset.titleId : html.dataset.titleEn;
-    document.cookie = `lang=${value}; path=/; max-age=31536000; samesite=lax`;
   },
   theme(value) {
     const change = () => {
@@ -64,6 +64,7 @@ for (const root of document.querySelectorAll('.menu-root')) {
   };
   const show = () => {
     setOpen(true);
+    for (const item of choices) item.setAttribute('aria-checked', String(item.dataset.value === current[name]()));
     (choices.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0]).focus();
   };
   const close = () => {
@@ -74,14 +75,10 @@ for (const root of document.querySelectorAll('.menu-root')) {
     store(name, item.dataset.value);
     apply[name](item.dataset.value);
     handOver(name, item.dataset.value);
-    for (const other of choices) other.setAttribute('aria-checked', String(other === item));
     close();
   };
 
-  for (const item of choices) {
-    item.setAttribute('aria-checked', String(item.dataset.value === current[name]()));
-    item.addEventListener('click', () => choose(item));
-  }
+  for (const item of choices) item.addEventListener('click', () => choose(item));
   button.addEventListener('click', () => (isOpen() ? setOpen(false) : show()));
   for (const type of ['pointerdown', 'focusin']) {
     addEventListener(type, (event) => {
@@ -133,7 +130,9 @@ for (const form of document.querySelectorAll('form')) {
     else event.submitter?.setAttribute('aria-busy', 'true');
   });
 }
-// A browser that comes back may show the page as it was left.
-addEventListener('pageshow', () => {
+// A browser that comes back may show the page as it was left; the head script has just set what was chosen elsewhere.
+addEventListener('pageshow', (event) => {
   for (const button of document.querySelectorAll('[aria-busy]')) button.removeAttribute('aria-busy');
+  if (!event.persisted) return;
+  for (const name of ['theme', 'lang']) handOver(name, current[name]());
 });

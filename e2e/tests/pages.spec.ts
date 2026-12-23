@@ -113,10 +113,18 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 test('language and theme: menus, addresses from the other apps, and no flash', async ({ page, stack }) => {
+  const shared = async (): Promise<string | undefined> =>
+    (await page.context().cookies()).find((cookie) => cookie.name === 'mrt3d_prefs')?.value;
+  const share = (value: string): Promise<void> =>
+    page.context().addCookies([{ name: 'mrt3d_prefs', value, url: stack.auth }]);
   const back = encodeURIComponent(`${stack.app}/view`);
+  // Decision 580: a page that is only shown writes nothing.
+  await page.goto('/sign-in');
+  expect(await shared()).toBeUndefined();
   await page.goto(`/sign-in?theme=dark&lang=en&return_to=${back}`);
   await expect(page).toHaveURL(`${stack.auth}/sign-in?return_to=${back}`);
   await expect(page).toHaveTitle('Sign in · MRT3D Sim');
+  expect(await shared()).toBe('theme=dark&lang=en');
   const html = page.locator('html');
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await expect(html).toHaveAttribute('lang', 'en');
@@ -140,18 +148,56 @@ test('language and theme: menus, addresses from the other apps, and no flash', a
   await expect(html).toHaveAttribute('data-theme', 'light');
   await pick('theme', 'Ikuti sistem');
   await expect(html).not.toHaveAttribute('data-theme');
+  expect(await shared()).toBe('theme=system&lang=id');
+
+  // Back from another app, where somebody chose something else, a browser can show this page as it was left.
+  await share('theme=dark&lang=en');
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await expect(page).toHaveTitle('Sign in · MRT3D Sim');
+  await expect(page.getByLabel('Username')).toHaveValue('typed');
+  await expect(page.locator('[name=return_to]').first()).toHaveValue(`${stack.app}/view?theme=dark&lang=en`);
+  await page.locator('.theme-button').click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText('Dark', { useInnerText: true });
 
   // Before the first paint: the head script has run when the body starts.
-  await page.evaluate(() => localStorage.setItem('theme', 'dark'));
   await page.addInitScript(() => {
     new MutationObserver((_, observer) => {
       if (!document.body) return;
-      document.documentElement.dataset['seen'] = document.documentElement.dataset['theme'] ?? 'none';
+      const { dataset, lang } = document.documentElement;
+      dataset['seen'] = `${dataset['theme'] ?? 'none'} ${lang}`;
       observer.disconnect();
     }).observe(document, { childList: true, subtree: true });
   });
-  await page.reload();
-  await expect(html).toHaveAttribute('data-seen', 'dark');
+  for (const [cookie, own, seen] of [
+    ['theme=dark&lang=en', { theme: 'light', lang: 'id' }, 'dark en'],
+    // Each of the two on its own, and nonsense counts as nothing.
+    ['theme=system&lang=fr', { theme: 'light', lang: 'id' }, 'none id'],
+    ['theme=neon&lang=en', { theme: 'light', lang: 'id' }, 'light en'],
+  ] as const) {
+    await share(cookie);
+    await page.evaluate((copy) => Object.assign(localStorage, copy), own);
+    await page.reload();
+    await expect(html).toHaveAttribute('data-seen', seen);
+    expect(await shared()).toBe(cookie);
+  }
+});
+
+test('on a sub-domain a menu writes the cookie for every app of the domain', async ({ page, stack }) => {
+  // Without a name server and a certificate: the browser asks a hosted address and gets the pages of this service.
+  const hosted = 'https://auth.sim.example.org';
+  await page.route(`${hosted}/**`, async (route) => {
+    const response = await route.fetch({ url: route.request().url().replace(hosted, stack.auth) });
+    await route.fulfill({ response });
+  });
+  await page.goto(`${hosted}/sign-in`);
+  await page.locator('.theme-button').click();
+  await page.getByRole('menuitemradio', { name: 'Gelap' }).click();
+  const cookies = await page.context().cookies();
+  expect(cookies).toEqual([
+    expect.objectContaining({ name: 'mrt3d_prefs', value: 'theme=dark', domain: '.sim.example.org', path: '/', secure: true, sameSite: 'Lax' }),
+  ]);
+  expect((cookies[0]?.expires ?? 0) - Date.now() / 1000).toBeCloseTo(31_536_000, -2);
 });
 
 test('keyboard only: change the theme, then sign in', async ({ page, stack }) => {

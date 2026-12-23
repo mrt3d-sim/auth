@@ -29,7 +29,7 @@ pub struct Config {
     pub home_url: Url,
     /// Where the mark in the header leads.
     pub landing_url: Url,
-    /// The domain that all apps share. `None`: the access cookie belongs to the host of this service.
+    /// The domain that all apps share. `None`: their cookies belong to the host of this service.
     pub cookie_domain: Option<String>,
     /// `None`: in `key_file`, or only in `dev_mode` one that the service makes at start.
     pub signing_key: Option<SigningKey>,
