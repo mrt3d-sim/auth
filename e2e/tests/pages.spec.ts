@@ -151,7 +151,7 @@ test('language and theme: menus, addresses from the other apps, and no flash', a
   expect(await shared()).toBe('theme=system&lang=id');
 
   // Back from another app, where somebody chose something else, a browser can show this page as it was left.
-  await share('theme=dark&lang=en');
+  await share('theme=dark&lang=en&text=large');
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await expect(page).toHaveTitle('Sign in · MRT3D Sim');
@@ -166,6 +166,8 @@ test('language and theme: menus, addresses from the other apps, and no flash', a
   await expect(link).toHaveAttribute('href', `${stack.app}/view?theme=dark&lang=en`);
   await pick('theme', 'Light');
   await expect(link).toHaveAttribute('href', `${stack.app}/view?theme=light&lang=en`);
+  // Decision 636: what only other apps know stays in the cookie.
+  expect(await shared()).toBe('theme=light&lang=en&text=large');
 
   // Before the first paint: the head script has run when the body starts.
   await page.addInitScript(() => {

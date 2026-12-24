@@ -479,6 +479,39 @@ async fn theme_and_language_of_an_app_survive_an_ended_session() {
     db.drop().await;
 }
 
+/// Decision 636: from the app, over the form, back to the app and out again. What this service does not know stays in the
+/// cookie, and goes into no address.
+#[tokio::test]
+async fn choices_of_other_apps_survive_a_sign_in() {
+    let Some((db, pool)) = TestDb::with_accounts("choices").await else {
+        return;
+    };
+    let mut browser = Browser::new(&router_with(&pool, HOSTED));
+    let before = "theme=light&text=large&contrast=more";
+    let cookie = (before.into(), "/".into());
+    browser.cookies.insert("mrt3d_prefs".into(), cookie);
+    const BACK: &str = "https://app.example.org/view";
+    let kept = KEPT.replace(NAMED, &format!("{NAMED}&text=large&contrast=more"));
+
+    let link = format!("/sign-in?{NAMED}&text=larger&view=text&return_to={BACK}");
+    let page = browser.get(&link).await;
+    assert_eq!(page.set_cookies(), [&kept]);
+    let field = format!(r#"name="return_to" value="{BACK}?theme=dark&#38;lang=en""#);
+    assert!(page.text.contains(&field), "{}", page.text);
+
+    browser.origin = Some("https://auth.example.org".into());
+    let to = format!("{BACK}?{NAMED}");
+    let fields = [("login", "otto"), ("password", RIGHT), ("return_to", &to)];
+    assert_eq!(browser.post("/sign-in", &fields).await.location(), to);
+
+    browser.origin = Some("https://app.example.org".into());
+    let sign_out = format!("/v1/session/sign-out?{NAMED}");
+    let answer = browser.post(&sign_out, &[("return_to", BACK)]).await;
+    assert_eq!(answer.set_cookies().last(), Some(&&*kept));
+    assert!(!answer.location().contains("text"));
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn every_page_keeps_the_theme_and_the_language_of_its_address_and_nothing_else_does() {
     let mut browser = Browser::new(&router_with(&unreachable_pool(), HOSTED));

@@ -15,7 +15,7 @@ use crate::{
 
 /// The access token; `api` and `cms` read it too.
 pub const ACCESS: &str = "mrt3d_access";
-/// Theme and language, which every app reads and writes (decision 580).
+/// Theme, language and choices that only other apps know. Every app reads and writes it (decision 580).
 const PREFS: &str = "mrt3d_prefs";
 const YEAR: u32 = 31_536_000;
 
@@ -40,6 +40,8 @@ pub fn read<'a>(headers: &'a HeaderMap, name: &'a str) -> Option<&'a str> {
 pub struct Prefs {
     theme: Option<&'static str>,
     pub lang: Option<Lang>,
+    /// The choices in the cookie that only other apps know, so that writing it here loses none (decision 636).
+    rest: Vec<(String, String)>,
 }
 
 impl Prefs {
@@ -64,9 +66,23 @@ impl Prefs {
         Self::first(iter::once(query))
     }
 
-    /// What counts: the address, then the cookie.
+    /// What counts: the address, then the cookie. The rest is from the cookie alone: no link may add to it.
     pub fn of(query: &str, headers: &HeaderMap) -> Self {
-        Self::first(iter::once(query).chain(all(headers, PREFS)))
+        let mut prefs = Self::first(iter::once(query).chain(all(headers, PREFS)));
+        let pairs = all(headers, PREFS).flat_map(|text| form_urlencoded::parse(text.as_bytes()));
+        for (name, value) in pairs {
+            // Another site below the same domain can write anything into it.
+            let fits = |text: &str, digits: bool| {
+                let good = |byte: u8| byte.is_ascii_lowercase() || digits && byte.is_ascii_digit();
+                (1..=16).contains(&text.len()) && text.bytes().all(good)
+            };
+            let new = !["theme", "lang"].contains(&&*name)
+                && prefs.rest.iter().all(|(kept, _)| *kept != name);
+            if new && fits(&name, false) && fits(&value, true) && prefs.rest.len() < 16 {
+                prefs.rest.push((name.into_owned(), value.into_owned()));
+            }
+        }
+        prefs
     }
 
     fn pairs(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -80,6 +96,12 @@ impl Prefs {
         for (name, value) in self.pairs() {
             return_to::set(url, name, value);
         }
+    }
+
+    fn cookie(&self) -> String {
+        let mut cookie = form_urlencoded::Serializer::new(String::new());
+        cookie.extend_pairs(self.pairs());
+        cookie.extend_pairs(&self.rest).finish()
     }
 }
 
@@ -179,9 +201,7 @@ pub fn set_device(response: &mut Response, config: &Config, value: &str) {
 
 /// Not `HttpOnly`: the scripts of the pages read and write it too.
 pub fn set_prefs(response: &mut Response, config: &Config, prefs: &Prefs) {
-    let mut value = form_urlencoded::Serializer::new(String::new());
-    let value = value.extend_pairs(prefs.pairs()).finish();
-    let (domain, secure) = (domain(config), secure(config));
+    let (value, domain, secure) = (prefs.cookie(), domain(config), secure(config));
     let cookie = format!("{PREFS}={value}; Path=/{domain}; SameSite=Lax{secure}; Max-Age={YEAR}");
     add(response, &cookie);
 }
@@ -203,13 +223,25 @@ mod tests {
         assert_eq!(read(&headers, ACCESS), Some("2"));
     }
 
+    /// The cookie after a request with this address and these cookies.
+    fn kept(query: &str, cookies: &str) -> String {
+        let mut headers = HeaderMap::new();
+        let sent = format!("lang=en; {PREFS}={cookies}");
+        headers.append(header::COOKIE, sent.parse().unwrap());
+        Prefs::of(query, &headers).cookie()
+    }
+
     #[test]
     fn the_first_known_theme_and_the_first_known_language_count() {
         for (query, cookies, expected) in [
             ("", "", ""),
             ("a=b", "theme=dark&lang=en", "theme=dark&lang=en"),
-            // Each on its own: the address, then the cookie. The rest of the cookie goes.
-            ("lang=en", "theme=dark&lang=id&a=b", "theme=dark&lang=en"),
+            // Each on its own: the address, then the cookie. The rest of the cookie stays.
+            (
+                "lang=en",
+                "theme=dark&lang=id&a=b",
+                "theme=dark&lang=en&a=b",
+            ),
             ("theme=light&theme=dark", "", "theme=light"),
             ("theme=sim&lang=fr", "lang=en", "lang=en"),
             ("lang", "theme=Dark&lang=EN", ""),
@@ -220,13 +252,39 @@ mod tests {
                 "theme=system&lang=en",
             ),
         ] {
-            let mut headers = HeaderMap::new();
-            let sent = format!("lang=en; {PREFS}={cookies}");
-            headers.append(header::COOKIE, sent.parse().unwrap());
-            let prefs = Prefs::of(query, &headers);
-            let pairs = prefs.pairs().map(|(name, value)| format!("{name}={value}"));
-            let found: Vec<_> = pairs.collect();
-            assert_eq!(found.join("&"), expected, "{query} {cookies}");
+            assert_eq!(kept(query, cookies), expected, "{query} {cookies}");
+        }
+    }
+
+    #[test]
+    fn choices_of_other_apps_stay_in_the_cookie() {
+        let names: Vec<_> = ('a'..='z').map(|name| format!("{name}=1")).collect();
+        let longest = format!("{}={}", "n".repeat(16), "9".repeat(16));
+        for (query, cookies, expected) in [
+            // Behind theme and language, in their own order, the first of each name, also from a second cookie.
+            (
+                "",
+                "text=large&lang=en&view=text&text=larger; mrt3d_prefs=view=x&focus=strong&theme=dark",
+                "theme=dark&lang=en&text=large&view=text&focus=strong",
+            ),
+            // An address adds none and changes none.
+            (
+                "motion=less&text=larger&lang=id",
+                "text=large",
+                "lang=id&text=large",
+            ),
+            // Never a second theme or language, known or not.
+            ("theme=dark", "theme=light&theme=neon&lang=fr", "theme=dark"),
+            ("", &longest, &longest),
+            ("", &format!("{longest}9&n{longest}"), ""),
+            (
+                "",
+                "=a&a=&b&C=c&d=D&e1=e&f=%0d&g=g%3Bh&i=i+j&k=k-l&m=%C3%A9&n=n",
+                "n=n",
+            ),
+            ("", &names.join("&"), &names[..16].join("&")),
+        ] {
+            assert_eq!(kept(query, cookies), expected, "{query} {cookies}");
         }
     }
 }
