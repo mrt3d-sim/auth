@@ -24,9 +24,9 @@ pub fn all<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'
     headers
         .get_all(header::COOKIE)
         .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
+        // Each on its own: another site can set one with any byte in it, and that must not hide the rest.
+        .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
+        .filter_map(|pair| str::from_utf8(pair).ok()?.trim().split_once('='))
         .filter(move |(key, value)| *key == name && !value.is_empty())
         .map(|(_, value)| value)
 }
@@ -221,6 +221,17 @@ mod tests {
         assert_eq!(read(&headers, ACCESS), None);
         headers.append(header::COOKIE, "a=b; mrt3d_access=2;c".parse().unwrap());
         assert_eq!(read(&headers, ACCESS), Some("2"));
+    }
+
+    #[test]
+    fn a_cookie_with_other_letters_hides_only_itself() {
+        // "café" in UTF-8 and in Latin-1, beside a session.
+        for other in [&b"caf\xc3\xa9"[..], b"caf\xe9"] {
+            let sent = [b"other=", other, b"; mrt3d_access=2"].concat();
+            let mut headers = HeaderMap::new();
+            headers.append(header::COOKIE, HeaderValue::from_bytes(&sent).unwrap());
+            assert_eq!(read(&headers, ACCESS), Some("2"));
+        }
     }
 
     /// The cookie after a request with this address and these cookies.
