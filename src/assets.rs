@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 
 use crate::session::hex;
 
+/// What the accessibility choices change, by attributes of `<html>`.
+pub const A11Y_CSS: &str = include_str!("../public/a11y.css");
+
 struct Asset {
     media_type: &'static str,
     bytes: &'static [u8],
@@ -32,6 +35,8 @@ static ASSETS: LazyLock<HashMap<&str, Asset>> = LazyLock::new(|| {
     assets! {
         "app.css" => "text/css; charset=utf-8",
         "tokens.css" => "text/css; charset=utf-8",
+        "a11y.css" => "text/css; charset=utf-8",
+        "a11y.js" => "text/javascript; charset=utf-8",
         "menu.js" => "text/javascript; charset=utf-8",
         "favicon.svg" => "image/svg+xml",
         "logo-light.png" => "image/png",

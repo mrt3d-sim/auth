@@ -131,6 +131,7 @@ test.describe('without JavaScript', () => {
   test('the account menu is a list that opens, and nothing offers what needs a script', async ({ page, stack }) => {
     await page.goto('/sign-in');
     await expect(page.locator('.reveal')).toBeHidden();
+    await expect(page.locator('.a11y-button')).toBeHidden();
     await signInAs(page, stack, 'owner');
     await page.goto('/account');
     await expect(page.locator('button.account-button')).toBeHidden();

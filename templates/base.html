@@ -47,7 +47,7 @@
 </div>
 {% endmacro %}
 <!doctype html>
-<html lang="{{ frame.lang.code() }}" data-title-id="{{ frame.title_in(&Lang::Id) }}" data-title-en="{{ frame.title_in(&Lang::En) }}">
+<html lang="{{ frame.lang.code() }}"{% for (name, value) in &frame.marks %} data-{{ name }}="{{ value }}"{% endfor %} data-title-id="{{ frame.title_in(&Lang::Id) }}" data-title-en="{{ frame.title_in(&Lang::En) }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -55,6 +55,7 @@
   <script nonce="{{ frame.nonce }}">{{ HEAD_SCRIPT|safe }}</script>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/assets/a11y.css">
   <link rel="stylesheet" href="/assets/app.css">
   <script type="module" src="/assets/menu.js"></script>
 </head>
@@ -72,6 +73,14 @@
     </a>
     {% call menu("lang", ["id", "en"]) %}{% endcall %}
     {% call menu("theme", ["light", "dark", "system"]) %}{% endcall %}
+    {# a11y.js fills the panel. #}
+    <div class="a11y-root">
+      <button type="button" class="header-control a11y-button" aria-expanded="false" aria-controls="menu-a11y">
+        {{ icons::icon("person-standing", 18) }}
+        <span class="tip">{{ i18n::tr("a11y.menu") }}</span>
+      </button>
+      <div class="a11y-menu a11y-panel" id="menu-a11y" role="dialog" tabindex="-1" hidden></div>
+    </div>
     {% if let Some(person) = &frame.person %}
     <div class="menu-root" data-menu="account">
       <button type="button" class="header-control account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-account">

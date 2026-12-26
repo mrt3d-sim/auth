@@ -181,10 +181,11 @@ async fn every_wrong_attempt_gets_the_same_answer() {
         assert!(answer.set_cookies().is_empty());
         assert!(!answer.text.contains(RIGHT) && !answer.text.contains(WRONG));
         // The username stays; what else differs is the nonce.
-        assert!(answer.text.contains(&format!(r#"value="{login}""#)));
+        let value = format!(r#"value="{login}""#);
+        assert!(answer.text.contains(&value));
         let nonce = answer.text.split("nonce=\"").nth(1).unwrap();
         let nonce = nonce.split('"').next().unwrap();
-        answers.push(answer.text.replace(nonce, "").replace(login, ""));
+        answers.push(answer.text.replace(nonce, "").replace(&value, ""));
     }
     assert!(answers.iter().all(|answer| *answer == answers[0]));
     assert!(answers[0].contains(r#"role="alert""#));
@@ -422,6 +423,20 @@ async fn language_and_return_address_survive_without_scripts() {
         .await;
     assert!(page.text.contains(r#"href="http://localhost:5173/""#));
     assert!(!page.text.contains("example.org"));
+}
+
+#[tokio::test]
+async fn accessibility_choices_count_without_scripts() {
+    let mut browser = Browser::new(&router(&unreachable_pool()));
+    // What no style knows is no attribute: a choice for the 3D view, and a name that another site made up.
+    let chosen = "text=larger&read=easy&view=text&contrast=more&speech=on&motion=less&links=underline&focus=strong&lang=en";
+    let cookie = (chosen.into(), "/".into());
+    browser.cookies.insert("mrt3d_prefs".into(), cookie);
+    let html = r#"<html lang="en" data-text="larger" data-read="easy" data-contrast="more" data-motion="less" data-links="underline" data-focus="strong" data-title-id="#;
+    for path in ["/sign-in", "/nope"] {
+        let page = browser.get(path).await.text;
+        assert!(page.contains(html), "{page}");
+    }
 }
 
 /// What an app adds to an address here, and what a hosted service answers to it.

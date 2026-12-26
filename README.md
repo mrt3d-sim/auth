@@ -145,15 +145,19 @@ service made goes away with its container.
 **Pages**
 
 - There is **no sign-up**, as a page or as an endpoint. An owner makes an account, or an invitation does.
-- The server renders HTML in Indonesian and English, light and dark, down to 390 px.
-- The pages work without JavaScript. A small script adds the language, theme and account menus and the button that shows what
-  is typed.
+- The server renders HTML in Indonesian and English, light and dark, down to 320 px.
+- The pages work without JavaScript. A small script adds the language, theme and account menus, the accessibility panel and the
+  button that shows what is typed.
 - **Language and theme** are one choice for every app of the site. They stand in the cookie `mrt3d_prefs`, for example
   `theme=dark&lang=en`, which the scripts of all apps read and write; nothing else depends on it. An address can name them:
   `?theme=light|dark|system` and `?lang=id|en` on a page, on `/v1/session/resume` or on `/v1/session/sign-out`. `auth` keeps
   them with every answer, also with a redirect, and gives them back to the app. A page that is only shown writes nothing.
   Other choices that the apps keep in the cookie, such as `text=large`, stay in it, up to 16 of them: a name of 1 to 16
   lower-case letters, a value of 1 to 16 lower-case letters or digits. Anything else is dropped. An address cannot add one.
+- **Accessibility:** the button with the person opens the panel that every app of the site has: text size, wider spacing, high
+  contrast, less motion, underlined links and a strong focus ring. These choices stand in the same cookie and count before the
+  first paint, without JavaScript too. "Bacakan" (read aloud) says the text of the page with a voice of the browser, and never
+  what somebody types. The panel and its styles are copies of `platform/design/a11y.js` and `a11y.css`.
 
 **Links for invitations and new credentials**
 

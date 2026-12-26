@@ -89,7 +89,7 @@ everything else themselves and remove it afterwards: PostgreSQL, Mailpit (port 4
 docker build -t auth .
 cd e2e && pnpm install && pnpm exec playwright install chromium webkit
 pnpm typecheck && pnpm e2e
-pnpm sync:upstream --check     # tokens.css and the mark are those of platform and assets
+pnpm sync:upstream --check     # tokens.css, a11y.css, a11y.js and the mark are those of platform and assets
 ```
 
 Clean up: `docker rm -f -v auth-testdb auth-testmail auth-testmq && docker network rm auth-test && docker volume rm auth-cargo auth-target`.

@@ -29,8 +29,14 @@
 }
 
 html {
-  /* Focus and jumps stop above the disclaimer. */
-  scroll-padding-bottom: calc(32px + var(--space-5));
+  /* Focus and jumps stop below the header and above the disclaimer. */
+  scroll-padding: calc(52px + var(--space-4)) 0 calc(32px + var(--space-5));
+}
+
+/* The disclaimer takes up to three lines with larger or wider text. */
+:root:is([data-text], [data-read]) {
+  --a11y-room: calc(80px + 3.6rem);
+  scroll-padding-bottom: calc(3.6rem + var(--space-6));
 }
 
 body {
@@ -59,7 +65,7 @@ p {
 
 h1 {
   font-size: var(--text-xl);
-  line-height: 34px;
+  line-height: 2.125rem;
   font-weight: 620;
 }
 
@@ -133,7 +139,7 @@ main:focus {
   padding: 0 var(--space-3) 0 var(--space-4);
   background: var(--page);
   border-bottom: var(--hairline) solid var(--grid);
-  line-height: 20px;
+  line-height: 1.25rem;
 }
 
 .brand {
@@ -166,6 +172,47 @@ main:focus {
   }
 }
 
+/* Where the row gets full, the words beside the mark give way, never a control. The mark alone still is a target of 44 px. */
+@media (width < 480px) {
+  .header:has(.sign-in) .brand {
+    margin-left: -11px;
+    padding: 0 11px;
+  }
+
+  .header:has(.sign-in) .brand img {
+    width: 22px;
+    object-fit: cover;
+    object-position: left;
+  }
+}
+
+@media (width < 360px) {
+  .header {
+    gap: var(--space-1);
+  }
+
+  .header:has(.account-button) .brand {
+    margin-left: -11px;
+    padding: 0 11px;
+  }
+
+  .header:has(.account-button) .brand img {
+    width: 22px;
+    object-fit: cover;
+    object-position: left;
+  }
+
+  :root:is([data-text], [data-read]) .sign-in > svg {
+    display: none;
+  }
+}
+
+/* Around 44 px the header has no more room for the strong ring. */
+.brand,
+.header :is(.header-control, .sign-in) {
+  --focus-offset: -1px;
+}
+
 .header-control {
   position: relative;
   display: inline-flex;
@@ -194,7 +241,7 @@ main:focus {
 }
 
 /* Without JavaScript a link switches the language, the theme is that of the system, and nothing shows what is typed. */
-html:not(.js) :is(.menu-root, .reveal),
+html:not(.js) :is(.menu-root, .a11y-root, .reveal),
 html.js :is(.lang-link, .account-plain) {
   display: none;
 }
@@ -246,7 +293,7 @@ html[lang='en'] .lang-button [data-for='id'],
   background: var(--text);
   color: var(--page);
   font-size: var(--text-xs);
-  line-height: 16px;
+  line-height: 1rem;
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
@@ -329,13 +376,13 @@ html[lang='en'] .lang-button [data-for='id'],
   border-top: var(--hairline) solid var(--grid);
   color: var(--text-muted);
   font-size: var(--text-xs);
-  line-height: 16px;
+  line-height: 1rem;
 }
 
 /* ---------- account (DESIGN "Shared controls", decision 252) ---------- */
 .header-control.account-button {
-  min-width: 32px;
-  height: 32px;
+  min-width: 2rem;
+  height: 2rem;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -350,8 +397,8 @@ html[lang='en'] .lang-button [data-for='id'],
 .avatar {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 2rem;
+  height: 2rem;
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent);
@@ -427,7 +474,7 @@ html[lang='en'] .lang-button [data-for='id'],
 .account-who > span {
   color: var(--text-muted);
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
 }
 
 .account-menu form {
@@ -450,22 +497,27 @@ html[lang='en'] .lang-button [data-for='id'],
   color: var(--text-muted);
 }
 
-/* ---------- disclaimer (NFR-10, decisions 131 and 142): one line, 32 px, at the bottom of every view ---------- */
+/* ---------- disclaimer (NFR-10, decisions 131 and 142): one line, 32 px, at the bottom of every view. It takes more lines below 360 px
+   (decision 151) and with larger or wider text, and has a place of its own at the end of the page, so it never covers that. ---------- */
 .disclaimer {
-  position: fixed;
-  inset: auto 0 0;
+  position: sticky;
+  bottom: 0;
   z-index: var(--z-disclaimer);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: calc(32px + env(safe-area-inset-bottom));
-  padding: 0 var(--space-4) env(safe-area-inset-bottom);
+  min-height: calc(32px + env(safe-area-inset-bottom));
+  padding: var(--space-1) var(--space-4) calc(var(--space-1) + env(safe-area-inset-bottom));
   background: var(--disclaimer-bg);
   color: var(--disclaimer-text);
   font-size: var(--text-xs);
-  line-height: 16px;
+  line-height: 1rem;
   font-weight: 500;
-  white-space: nowrap;
+}
+
+/* Its 67 characters stay one line where there is room, also with the narrower paragraphs of "Mudah dibaca". */
+:root[data-read] .disclaimer p {
+  max-width: none;
 }
 
 .disclaimer svg {
@@ -481,22 +533,12 @@ html[lang='en'] .lang-button [data-for='id'],
   }
 }
 
-/* Decision 151 */
-@media (width < 360px) {
-  .disclaimer {
-    height: auto;
-    min-height: 32px;
-    padding-block: var(--space-1);
-    white-space: normal;
-  }
-}
-
 /* ---------- pages without an account: one column, and the strip of the chart at the end of the page (decision 466) ---------- */
 main {
   flex: 1;
   display: grid;
   justify-items: center;
-  padding-bottom: 32px;
+  overflow-wrap: anywhere;
 }
 
 main:has(> .column) {
@@ -532,7 +574,7 @@ main:has(> .column) {
 
 .track {
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
   font-weight: 600;
 }
 
@@ -576,7 +618,7 @@ main:has(> .column) {
 
 .tracks text {
   font-family: var(--font-num);
-  font-size: var(--text-xs);
+  font-size: 12px;
 }
 
 .train {
@@ -603,7 +645,7 @@ main:has(> .column) {
   color: var(--text-muted);
   font-family: var(--font-num);
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
   font-weight: 600;
 }
 
@@ -617,10 +659,10 @@ form {
   margin-top: var(--space-3);
 }
 
-label {
+main label {
   margin-bottom: var(--space-1);
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
   font-weight: 500;
 }
 
@@ -725,7 +767,7 @@ html.js .reveal-field > .input {
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: 1.25rem;
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
@@ -853,7 +895,7 @@ form .btn {
   margin-bottom: var(--space-4);
   color: var(--text-muted);
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
 }
 
 .input[readonly] {
@@ -870,14 +912,14 @@ form .btn {
   display: block;
   color: var(--text-muted);
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
 }
 
 .fact b {
   font-weight: 600;
 }
 
-a:not(.btn, .header-control, .skip-link, .menu-item) {
+main a:not(.btn) {
   color: var(--accent);
   font-weight: 600;
 }
@@ -892,12 +934,17 @@ a:not(.btn, .header-control, .skip-link, .menu-item) {
 /* One line of help below the form. */
 .foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-2) var(--space-4);
   margin-top: var(--space-5);
   color: var(--text-muted);
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
+}
+
+.foot > span {
+  flex: 1 1 10em;
 }
 
 .foot > a:not(.btn) {
@@ -907,7 +954,7 @@ a:not(.btn, .header-control, .skip-link, .menu-item) {
 .note {
   margin-top: var(--space-2);
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
 }
 
 /* ---------- account page: one column with a part for each thing ---------- */
@@ -920,14 +967,14 @@ a:not(.btn, .header-control, .skip-link, .menu-item) {
   margin-bottom: var(--space-5);
 }
 
-section {
+main section {
   margin-top: var(--space-7);
 }
 
-h2 {
+main h2 {
   margin: 0 0 var(--space-3);
   font-size: var(--text-lg);
-  line-height: 26px;
+  line-height: 1.625rem;
   font-weight: 600;
 }
 
@@ -946,7 +993,7 @@ section form {
 
 .sessions .muted {
   font-size: var(--text-sm);
-  line-height: 18px;
+  line-height: 1.125rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -957,7 +1004,7 @@ section form {
   border-radius: var(--radius-info);
   background: var(--accent-soft);
   font-size: var(--text-xs);
-  line-height: 20px;
+  line-height: 1.25rem;
   font-weight: 600;
 }
 
@@ -971,7 +1018,7 @@ section form {
   background: var(--crit-tint);
   color: var(--crit-text);
   font-weight: 500;
-  line-height: 20px;
+  line-height: 1.25rem;
 }
 
 .notice[data-tone='ok'] {
@@ -982,6 +1029,18 @@ section form {
 .notice svg {
   flex: none;
   margin-top: 1px;
+}
+
+/* What opens in the header is as wide as it needs to be, wherever its button stands. */
+@media (width < 600px) {
+  .menu-root,
+  .account-plain {
+    position: static;
+  }
+
+  .menu {
+    right: var(--space-2);
+  }
 }
 
 @media (pointer: coarse), (width < 600px) {
