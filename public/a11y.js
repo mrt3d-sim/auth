@@ -42,9 +42,10 @@ export const WORDS = {
     rate_125: '1,25×',
     rate_150: '1,5×',
     speech_note: 'Dengan suara dari perangkat ini. Tombol Esc menghentikannya.',
-    speech_online: 'Peramban ini hanya punya suara daring: teks halaman dikirim ke penyedia suaranya. Tombol Esc menghentikannya.',
-    speech_none: 'Peramban ini tidak punya suara berbahasa Indonesia, jadi halaman tidak bisa dibacakan. Suara bisa ditambahkan di pengaturan perangkat.',
-    speech_failed: 'Suara tidak berjalan. Coba lagi, atau pakai peramban lain.',
+    speech_online: 'Browser ini hanya punya suara daring: teks halaman dikirim ke penyedia suaranya. Tombol Esc menghentikannya.',
+    speech_own: 'Browser ini hanya punya suara daring. Halaman di sini bisa memuat data pribadi, jadi tidak dikirim ke penyedia suaranya. Suara bisa ditambahkan di pengaturan perangkat.',
+    speech_none: 'Browser ini tidak punya suara berbahasa Indonesia, jadi halaman tidak bisa dibacakan. Suara bisa ditambahkan di pengaturan perangkat.',
+    speech_failed: 'Suara tidak berjalan. Coba lagi, atau pakai browser lain.',
     text: 'Ukuran teks',
     text_: 'Normal',
     text_large: 'Besar',
@@ -63,7 +64,7 @@ export const WORDS = {
     reset: 'Kembalikan semua',
     reset_done: 'Semua pilihan kembali seperti semula.',
     more: 'Tentang aksesibilitas',
-    saved: 'Pilihan disimpan di perangkat ini dan berlaku di semua bagian MRT3D Sim.',
+    saved: 'Pilihan disimpan di perangkat ini dan berlaku di semua bagian MRT3D Sim, kecuali dokumentasi API.',
   },
   en: {
     title: 'Accessibility',
@@ -80,6 +81,7 @@ export const WORDS = {
     rate_150: '1.5×',
     speech_note: 'With a voice of this device. The Esc key stops it.',
     speech_online: 'This browser only has an online voice: the text of the page is sent to its provider. The Esc key stops it.',
+    speech_own: 'This browser only has an online voice. Pages here can hold personal data, so they are not sent to its provider. A voice can be added in the settings of the device.',
     speech_none: 'This browser has no English voice, so it cannot read the page aloud. A voice can be added in the settings of the device.',
     speech_failed: 'The voice does not work. Try again, or use another browser.',
     text: 'Text size',
@@ -100,7 +102,7 @@ export const WORDS = {
     reset: 'Reset all',
     reset_done: 'All choices are back to how they were.',
     more: 'About accessibility',
-    saved: 'Saved on this device, for every part of MRT3D Sim.',
+    saved: 'Saved on this device, for every part of MRT3D Sim but the API documentation.',
   },
 };
 
@@ -136,7 +138,7 @@ export function panelHtml(lang, { id, menu }) {
 <section aria-labelledby="${id}-speech"><h3 id="${id}-speech">${w.speech}</h3>
 <div class="a11y-voice"><div class="a11y-row"><button type="button" data-do="speak"></button><button type="button" data-do="stop" hidden>${icon('stop')}${w.stop}</button></div>
 ${radios('rate', RATES)}</div>
-<p class="a11y-note"></p></section>
+<p class="a11y-note" role="status"></p></section>
 ${radios(size, ['', ...CHOICES[size]])}
 ${toggles.map(toggle).join('')}
 <div class="a11y-row"><button type="button" data-do="reset">${w.reset}</button>${menu ? `<a>${w.more}</a>` : ''}</div>
@@ -149,13 +151,15 @@ let panels = 0;
 /**
  * Fills `panel` and keeps it right: in the language of <html>, with what counts there. Gives back what lets go of it.
  * @param {HTMLElement} panel
- * @param {{ more?: (lang: 'id' | 'en') => string, close?: () => void, root?: () => Element | null, stays?: () => boolean }} [app]
+ * @param {{ more?: (lang: 'id' | 'en') => string, close?: () => void, root?: () => Element | null, stays?: () => boolean, own?: boolean }} [app]
  * `more`: the address of the accessibility page. `close`: closes the menu that the panel is in and gives the focus back to its button;
  * without both the panel stands in that page. `root`: what is read aloud, else <main>. `stays`: after the last word it goes on listening to `say`.
+ * `own`: only a voice on the device, because the page shows what is not for a provider of voices.
  * @returns {() => void}
  */
-export function a11yPanel(panel, { more, close, root = () => document.querySelector('main'), stays = () => false } = {}) {
+export function a11yPanel(panel, { more, close, root = () => document.querySelector('main'), stays = () => false, own = false } = {}) {
   const html = document.documentElement;
+  ownOnly ||= own;
   const id = `a11y-${(panels += 1)}`;
   const part = (what) => panel.querySelector(what);
   let lang;
@@ -171,19 +175,28 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
       const byDevice = matchMedia(DEVICE[name]).matches;
       part(`#${id}-${name}`).hidden = !byDevice;
       if (byDevice) {
+        input.checked = true;
         input.setAttribute('aria-disabled', 'true');
         input.setAttribute('aria-describedby', `${id}-${name}`);
       } else for (const attribute of ['aria-disabled', 'aria-describedby']) input.removeAttribute(attribute);
     }
     const voices = window.speechSynthesis?.getVoices() ?? [];
-    const voice = voiceFor(lang, voices);
+    const voice = voiceFor(lang, usable(voices));
     // The list comes a moment after the page: until then nothing says that there is none.
-    const none = !voice && (late || voices.length > 0 || !window.speechSynthesis);
-    part('.a11y-voice').hidden = none;
-    part('.a11y-voice + p').textContent = w[none ? 'speech_none' : failed ? 'speech_failed' : voice && !voice.localService ? 'speech_online' : 'speech_note'];
+    const none = !voice && (late || ownOnly || voices.length > 0 || !window.speechSynthesis);
     const { speech } = html.dataset;
+    // While it speaks there is a way to stop it, whatever the list says.
+    part('.a11y-voice').hidden = none && !speech;
+    const note = part('.a11y-voice + p');
+    const words = w[none ? (voiceFor(lang, voices) ? 'speech_own' : 'speech_none') : failed ? 'speech_failed' : voice && !voice.localService ? 'speech_online' : 'speech_note'];
+    if (note.textContent !== words) note.textContent = words;
     const [speak, end] = [part('[data-do="speak"]'), part('[data-do="stop"]')];
-    speak.innerHTML = !speech ? icon('play') + w.start : speech === 'paused' ? icon('play') + w.resume : icon('pause') + w.pause;
+    const does = !speech ? 'start' : speech === 'paused' ? 'resume' : 'pause';
+    // Only when it changes: a press is lost when what was pressed is gone before the finger is up.
+    if (speak.dataset.does !== does) {
+      speak.dataset.does = does;
+      speak.innerHTML = icon(does === 'pause' ? 'pause' : 'play') + w[does];
+    }
     if (!speech && document.activeElement === end) speak.focus();
     end.hidden = !speech;
   };
@@ -202,6 +215,7 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
     if (!name) return;
     if (name === 'rate') setRate(input.value);
     else keep(name, input.type === 'radio' ? input.value : input.checked === (name === 'announce') ? '' : CHOICES[name][0]);
+    if (html.dataset.speech === 'waiting') go();
     show();
     // Larger text may have moved it out of sight.
     input.scrollIntoView({ block: 'nearest' });
@@ -210,13 +224,13 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
     if (e.target.matches('[aria-disabled]')) e.preventDefault();
     const what = e.target.closest('[data-do]')?.dataset.do;
     const { speech } = html.dataset;
-    part('[role="status"]').textContent = '';
+    part(':scope > [role="status"]').textContent = '';
     if (what === 'close') close();
     if (what === 'stop') stop();
     if (what === 'speak' && speech && speech !== 'paused') pause();
     else if (what === 'speak') {
-      // Out of the way first: what is read is under the menu.
-      close?.();
+      // Out of the way at the first sound: what is read is under the menu. A voice that fails says so in the open menu.
+      begun = () => panel.checkVisibility?.() !== false && close?.();
       if (speech) go();
       else start(root(), stays);
     }
@@ -224,7 +238,7 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
       for (const name of Object.keys(CHOICES)) keep(name, '');
       setRate('');
       show();
-      part('[role="status"]').textContent = WORDS[lang].reset_done;
+      part(':scope > [role="status"]').textContent = WORDS[lang].reset_done;
     }
   };
 
@@ -275,7 +289,13 @@ let tongue = 'id';
 let news = [];
 /** What sounds now: kept here, or Chrome forgets it before its end. */
 let sound = null;
+/** Says a piece again that a browser has dropped without `end` or `error`; the second time it has failed. */
+let guard = 0;
+let dropped = false;
+/** What the first sound brings: the menu out of the way. */
+let begun = null;
 let waits = () => false;
+let ownOnly = false;
 let failed = false;
 let rate = typeof document === 'undefined' ? '' : (/[ ;&=]rate=(75|125|150)\b/.exec(document.cookie)?.[1] ?? '');
 
@@ -294,8 +314,10 @@ export function voiceFor(lang, voices) {
   return voices.filter((v) => language(v.lang) === lang).sort((a, b) => rank(b) - rank(a))[0];
 }
 
+const usable = (voices) => (ownOnly ? voices.filter((v) => v.localService) : voices);
+
 /**
- * Sentence by sentence, long ones in parts, at a comma where there is one: Chrome breaks off an online voice after 15 seconds.
+ * Sentence by sentence, long ones in parts, at a comma where there is one: Chrome breaks off an online voice after 14 seconds, without an event.
  * @param {string} text
  * @returns {string[]}
  */
@@ -306,7 +328,7 @@ export function pieces(text) {
     .replace(/\( /g, '(')
     .replace(/([.!?…]) /g, '$1\n')
     .split('\n')
-    .flatMap((sentence) => sentence.match(/(?=.{201}).{60,199}[,;:](?= )|.{1,200}(?= |$)|\S+/g) ?? [])
+    .flatMap((sentence) => sentence.match(/(?=.{121}).{40,119}[,;:](?= )|.{1,120}(?= |$)|\S+/g) ?? [])
     .map((piece) => piece.trim())
     .filter((piece) => /[\p{L}\p{N}]/u.test(piece));
 }
@@ -324,7 +346,7 @@ function inRow(el) {
 /** The words of a block: a comma between the parts of a row, but none before a sign like "%" or after a colon. */
 const words = (texts) =>
   texts.reduce((said, [text, part], i) => {
-    const next = text.isConnected ? text.data.trim() : '';
+    const next = text.isConnected && shown(text.parentElement) ? text.data.trim() : '';
     const comma = i > 0 && part !== texts[i - 1][1] && /[^.,:;!?…]$/.test(said) && /^[\p{L}\p{N}(“±+−]/u.test(next);
     return `${said}${comma ? ',' : ''} ${next}`;
   }, '');
@@ -366,12 +388,20 @@ function state(now) {
 }
 
 function silence() {
+  clearTimeout(guard);
   sound = null;
   speechSynthesis.cancel();
 }
 
+/** The same piece from its start. Not at once: a browser may swallow what comes right after `cancel`. */
+function again() {
+  silence();
+  setTimeout(() => !sound && document.documentElement.dataset.speech === 'on' && go(), 60);
+}
+
 /** Says the next piece: news first, else what is left of the block, else the next block. */
 function go() {
+  clearTimeout(guard);
   while (!news.length && !lines.length && blocks.length) {
     const [el, texts] = blocks.shift();
     // Read now, not at the start: a page that lives has changed since.
@@ -388,11 +418,17 @@ function go() {
   }
   const next = (sound = new SpeechSynthesisUtterance(from[0]));
   const lang = news.length ? langOf() : tongue;
-  next.voice = voiceFor(lang, speechSynthesis.getVoices()) ?? null;
+  const voices = usable(speechSynthesis.getVoices());
+  next.voice = voiceFor(lang, voices) ?? (ownOnly ? voiceFor(langOf(), voices) : null) ?? null;
   next.lang = next.voice?.lang ?? lang;
   next.rate = Number(rate || 100) / 100;
+  next.onstart = () => {
+    begun?.();
+    begun = null;
+  };
   next.onend = () => {
     if (sound !== next) return;
+    dropped = false;
     from.shift();
     go();
   };
@@ -401,12 +437,20 @@ function go() {
     failed = true;
     stop();
   };
-  speechSynthesis.speak(next);
   state('on');
+  // The browser would choose for itself, an online voice too.
+  if (ownOnly && !next.voice) return next.onerror();
+  guard = setTimeout(() => {
+    if (dropped) return next.onerror();
+    dropped = true;
+    again();
+  }, 5000 + (200 * from[0].length) / next.rate);
+  speechSynthesis.speak(next);
 }
 
 function start(root, stays) {
   failed = false;
+  dropped = false;
   waits = stays;
   blocks = root ? blocksOf(root) : [];
   go();
@@ -431,10 +475,7 @@ function stop() {
 function setRate(value) {
   rate = value;
   keep('rate', value);
-  if (document.documentElement.dataset.speech !== 'on') return;
-  silence();
-  // Not at once: a browser may swallow what comes right after `cancel`.
-  setTimeout(() => !sound && document.documentElement.dataset.speech === 'on' && go(), 60);
+  if (document.documentElement.dataset.speech === 'on') again();
 }
 
 /**

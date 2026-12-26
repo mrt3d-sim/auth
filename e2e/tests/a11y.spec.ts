@@ -25,9 +25,12 @@ const voice = (ms: number): void => {
   let timer = 0;
   const speechSynthesis = {
     getVoices: () => [{ lang: 'id-ID', name: 'Voice', localService: true, default: true }],
-    speak(piece: { text: string; onend(): void }) {
+    speak(piece: { text: string; onstart(): void; onend(): void }) {
       said.push(piece.text);
-      timer = window.setTimeout(() => piece.onend(), ms);
+      timer = window.setTimeout(() => {
+        piece.onstart();
+        timer = window.setTimeout(() => piece.onend(), ms);
+      }, 1);
     },
     cancel: () => clearTimeout(timer),
   };
