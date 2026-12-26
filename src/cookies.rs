@@ -9,8 +9,8 @@ use axum::{
 use url::{Url, form_urlencoded};
 
 use crate::{
-    config::Config, google::FLOW_LIFE, google_pages::CALLBACK, i18n::Lang, return_to,
-    session::Session,
+    assets::A11Y_CSS, config::Config, google::FLOW_LIFE, google_pages::CALLBACK, i18n::Lang,
+    return_to, session::Session,
 };
 
 /// The access token; `api` and `cms` read it too.
@@ -90,6 +90,15 @@ impl Prefs {
         let all = [("theme", self.theme), ("lang", self.lang.map(Lang::code))];
         all.into_iter()
             .filter_map(|(name, value)| Some((name, value?)))
+    }
+
+    /// The accessibility choices of the cookie for `<html>`, where the head script marks them too: they count without
+    /// JavaScript. Only what the style sheet knows changes something there.
+    pub fn marks(&self) -> Vec<(String, String)> {
+        let known = |(name, value): &&(String, String)| {
+            A11Y_CSS.contains(&format!(r#"[data-{name}="{value}"]"#))
+        };
+        self.rest.iter().filter(known).cloned().collect()
     }
 
     /// For the address of another app.

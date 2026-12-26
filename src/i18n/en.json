@@ -11,6 +11,7 @@
   "theme.light": "Light",
   "theme.dark": "Dark",
   "theme.system": "Match system",
+  "a11y.menu": "Accessibility",
   "pref.saved": "Saved on this device.",
   "header.who": "Account:",
   "header.account": "My account",

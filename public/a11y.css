@@ -1,0 +1,177 @@
+/*
+ * MRT3D Sim — what the accessibility panel of web, viewer, dashboard, cms and auth changes, and the look of the panel itself
+ * (docs/DESIGN.md, "Accessibility choices"). Copied verbatim beside tokens.css and loaded after it, with a11y.js. Each choice is an
+ * attribute of <html>, which the head script sets from the cookie mrt3d_prefs, and for contrast and motion also when the system asks for it.
+ * Contrast of the pairs below: design/contrast.py, at least 7:1 for text.
+ */
+
+/* The type scale is in rem; space stays, so that more text fits. */
+:root[data-text="large"] { font-size: 118.75%; }
+:root[data-text="larger"] { font-size: 137.5%; }
+
+/* "Mudah dibaca": space, not a special font (https://pubmed.ncbi.nlm.nih.gov/27194598/). */
+:root[data-read="easy"] body *:not(svg, svg *, [role="img"], [role="img"] *) {
+  letter-spacing: 0.1em !important;
+  word-spacing: 0.35em !important;
+  line-height: 1.6 !important;
+  font-style: normal !important;
+  text-transform: none !important;
+}
+/* The words in a picture have their places: they do not inherit the space either. */
+:root[data-read="easy"] body :is(svg, [role="img"]) { letter-spacing: normal; word-spacing: normal; }
+:root[data-read="easy"] body :is(h1, h2, h3, h4, p, li, dt, dd, blockquote, figcaption, caption, legend, label) { text-align: start !important; }
+/* About 60 characters with the space above, 70 at most. */
+:root[data-read="easy"] body :is(p, dd, blockquote, figcaption) { max-width: 39em; }
+:root[data-read="easy"] body :is(em, i, cite) { font-weight: 600; }
+
+@supports (color: light-dark(#000, #fff)) {
+  :root[data-contrast="more"] {
+    --page: light-dark(#FFFFFF, #000000);
+    --plot: light-dark(#FFFFFF, #000000);
+    --bg: light-dark(#FFFFFF, #000000);
+    --surface: light-dark(#FFFFFF, #000000);
+    --surface-2: light-dark(#F2F4F3, #101514);
+    --surface-hud: light-dark(#FFFFFF, #000000);
+    --grid: light-dark(#76827E, #7E8D89);
+    --text: light-dark(#000000, #FFFFFF);
+    --text-muted: light-dark(#1E2625, #E5ECE9);
+    --border-control: light-dark(#1E2625, #E5ECE9);
+    --accent: light-dark(#00474D, #8FE6EA);
+    --on-accent: light-dark(#FFFFFF, #000000);
+    --accent-soft: light-dark(#E3F3F3, #0E2A2C);
+    --focus: light-dark(#00474D, #8FE6EA);
+    --ok-text: light-dark(#0D4A1E, #A9EBBD);
+    --warn-text: light-dark(#663400, #FFD3A3);
+    --crit-signal: light-dark(#A01D17, #FF6A5D);
+    --crit-text: light-dark(#7D140F, #FFC4BD);
+    --info-text: light-dark(#173A70, #CBDCFB);
+    --neutral-text: light-dark(#1E2625, #E5ECE9);
+    --series-1: light-dark(#4146A8, #878CF1);
+    --heat-3: light-dark(#9DADA7, #465651);
+    --heat-4: light-dark(#475650, #8FA29C);
+    --disclaimer-text: light-dark(#000000, #FFFFFF);
+    --disclaimer-muted: light-dark(#1E2625, #E5ECE9);
+  }
+}
+
+/* Beside the rules that the apps have for prefers-reduced-motion. */
+:root[data-motion="less"] { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; --cam-preset: 200ms; --cam-flyin: 200ms; scroll-behavior: auto; }
+:root[data-motion="less"] *,
+:root[data-motion="less"] *::before,
+:root[data-motion="less"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-links="underline"] a:any-link { text-decoration: underline !important; text-underline-offset: 0.15em; }
+
+:root[data-focus="strong"] :focus-visible {
+  outline: 4px solid var(--focus) !important;
+  /* An element that is cut off at its edge sets --focus-offset: -4px. */
+  outline-offset: var(--focus-offset, 2px) !important;
+}
+
+/* ---------- the button in the header and its panel (a11y.js) ---------- */
+
+.a11y-root { position: relative; }
+:root[data-speech] .a11y-button { background: var(--accent-soft); color: var(--accent); }
+
+/* Under the button. --a11y-gap: as far as the other menus of the app stand under theirs. --a11y-room: what the header above and the
+   disclaimer below take. */
+.a11y-menu {
+  position: absolute;
+  top: calc(100% + var(--a11y-gap, 8px));
+  right: 0;
+  z-index: var(--z-menu);
+  box-sizing: border-box;
+  width: 22rem;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - var(--a11y-room, 6.875rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-4);
+  border: var(--hairline) solid var(--grid);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  cursor: auto;
+}
+.a11y-menu[hidden] { display: none; }
+/* As wide as the window, wherever the button stands: the header is the next positioned box around it. */
+@media (width < 600px) {
+  .a11y-root { position: static; }
+  .a11y-menu { right: 8px; left: 8px; width: auto; }
+}
+
+.a11y-panel { color: var(--text); font-size: var(--text-ui); line-height: 1.4; text-align: start; white-space: normal; }
+.a11y-panel [hidden] { display: none; }
+.a11y-panel :is(h2, h3, p, fieldset, input) { margin: 0; padding: 0; border: 0; }
+.a11y-panel h2 { font-size: var(--text-md); font-weight: 600; letter-spacing: 0; }
+.a11y-panel :is(h3, legend, .a11y-switch) { padding: 0; font-size: inherit; font-weight: 600; letter-spacing: 0; }
+.a11y-panel :is(section, fieldset) { min-width: 0; margin-bottom: var(--space-2); }
+.a11y-panel > :is(section, fieldset) { padding-bottom: var(--space-2); border-bottom: var(--hairline) solid var(--grid); }
+.a11y-panel legend { float: left; width: 100%; }
+.a11y-panel fieldset label { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 36px; margin-inline-end: var(--space-4); cursor: pointer; }
+.a11y-panel input { flex: none; accent-color: var(--accent); cursor: inherit; }
+.a11y-panel input[type="radio"] { width: 18px; height: 18px; }
+.a11y-panel .a11y-note { color: var(--text-muted); font-size: var(--text-xs); }
+.a11y-panel .a11y-switch + .a11y-note { margin-bottom: var(--space-2); }
+.a11y-panel a { color: inherit; }
+
+.a11y-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-1); }
+.a11y-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-block: var(--space-2); }
+.a11y-panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border: var(--hairline) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.a11y-panel button:hover { background: var(--surface-2); }
+.a11y-panel button > svg { flex: none; }
+.a11y-panel .a11y-head button { margin-inline-end: calc(-1 * var(--space-2)); padding: 0; border-color: transparent; }
+
+.a11y-panel .a11y-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 36px; cursor: pointer; }
+.a11y-panel .a11y-switch:has([aria-disabled]) { cursor: not-allowed; }
+/* In forced colours it stays the box of the browser. */
+@media (forced-colors: none) {
+  .a11y-panel .a11y-switch input {
+    appearance: none;
+    box-sizing: border-box;
+    width: 36px;
+    height: 20px;
+    padding: 3px;
+    border: 1px solid var(--border-control);
+    border-radius: 10px;
+  }
+  .a11y-switch input::before {
+    content: "";
+    display: block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--border-control);
+    transition: transform var(--dur-fast) var(--ease-enter);
+  }
+  .a11y-panel .a11y-switch input:checked { border-color: var(--accent); background: var(--accent); }
+  .a11y-switch input:checked::before { background: var(--on-accent); transform: translateX(16px); }
+}
+@media (pointer: coarse), (width < 600px) {
+  .a11y-panel :is(button, a, .a11y-switch, fieldset label) { min-width: var(--target-min); min-height: var(--target-min); }
+  .a11y-panel a { display: inline-flex; align-items: center; }
+}
+
+/* What "Bacakan" reads now. */
+[data-spoken] { border-radius: var(--radius-info); outline: 2px solid var(--accent); outline-offset: 4px; background: var(--accent-soft); box-shadow: 0 0 0 4px var(--accent-soft); color: var(--text); }

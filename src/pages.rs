@@ -143,6 +143,8 @@ impl FromRequestParts<App> for Visitor {
 /// What `base.html` needs.
 pub struct Frame {
     pub lang: Lang,
+    /// Attributes of `<html>`, see `Prefs::marks`.
+    pub marks: Vec<(String, String)>,
     pub nonce: String,
     /// A key of the catalogs.
     pub title: String,
@@ -181,6 +183,7 @@ pub fn render<T: Template>(
     ];
     let page = page(Frame {
         lang: visitor.lang,
+        marks: visitor.prefs.marks(),
         nonce: nonce.clone(),
         title: title.into(),
         other_lang: address("", &parameters),
@@ -486,4 +489,24 @@ pub fn unavailable(app: &App, visitor: &Visitor) -> Response {
 pub fn internal(app: &App, visitor: &Visitor) -> Response {
     let status = StatusCode::INTERNAL_SERVER_ERROR;
     failed(app, visitor, status, "internal")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_head_script_knows_every_choice_of_the_panel() {
+        let table = |script: &'static str, start: &str| -> Vec<&str> {
+            let lines = script.lines().map(str::trim);
+            let lines = lines.skip_while(|line| !line.starts_with(start)).skip(1);
+            lines.take_while(|line| !line.starts_with('}')).collect()
+        };
+        let panel = table(
+            include_str!("../public/a11y.js"),
+            "export const CHOICES = {",
+        );
+        assert!(panel.len() > 5, "{panel:?}");
+        assert_eq!(table(HEAD_SCRIPT, "const choices = {"), panel);
+    }
 }
