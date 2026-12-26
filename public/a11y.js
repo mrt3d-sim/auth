@@ -259,11 +259,14 @@ const langOf = (el = document.documentElement) => (el.closest('[lang]')?.lang ==
 
 /* ---------- "Bacakan": the main text of the page in a voice of the browser. No server, no key. ---------- */
 
-/** Never what somebody types, a control, a menu, a picture, this panel, what is hidden, or what an app marks with `data-silent`. */
-const SILENT = '.a11y-panel, [data-silent], input, textarea, select, button, nav, svg, canvas, video, script, style, noscript, [contenteditable]:not([contenteditable="false"]), [aria-hidden="true"]';
+/**
+ * Never what somebody types, a control (but the name of a column that sorts), a menu, a picture, this panel, what is hidden, or what an app
+ * marks with `data-silent`. Nor a table that only a screen reader shows: that is there to look things up in, cell by cell.
+ */
+const SILENT = '.a11y-panel, [data-silent], .sr-only table, table.sr-only, input, textarea, select, button:not(th button), nav, svg, canvas, video, script, style, noscript, [contenteditable]:not([contenteditable="false"]), [aria-hidden="true"]';
 
 // One voice for the page, whatever panel started it. Its state stands on <html> as data-speech: "on", "paused", or "waiting" for `say`.
-/** What is still to be read: a block and its text nodes. */
+/** What is still to be read: a block and its text nodes, each with the part of the row it stands in. */
 let blocks = [];
 /** What is still to be said of the block that is marked, and its language: a page may have a part in the other one. */
 let lines = [];
@@ -310,6 +313,22 @@ export function pieces(text) {
 
 const shown = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : getComputedStyle(el).display !== 'none');
 
+/** What stands in a row of a table, words side by side, and words for screen readers inside a sentence are said in one go. */
+function inRow(el) {
+  if (el.parentElement.closest('tr')) return true;
+  if (!el.matches('span, b, strong, small, time')) return false;
+  const { display, flexDirection } = getComputedStyle(el.parentElement);
+  return /grid/.test(display) || (/flex/.test(display) && !/^column/.test(flexDirection)) || getComputedStyle(el).position === 'absolute';
+}
+
+/** The words of a block: a comma between the parts of a row, but none before a sign like "%" or after a colon. */
+const words = (texts) =>
+  texts.reduce((said, [text, part], i) => {
+    const next = text.isConnected ? text.data.trim() : '';
+    const comma = i > 0 && part !== texts[i - 1][1] && /[^.,:;!?…]$/.test(said) && /^[\p{L}\p{N}(“±+−]/u.test(next);
+    return `${said}${comma ? ',' : ''} ${next}`;
+  }, '');
+
 /** The text under `root` by the block it stands in, in reading order: a block with others inside comes in parts. */
 function blocksOf(root) {
   const found = [];
@@ -319,9 +338,14 @@ function blocksOf(root) {
   });
   while (walk.nextNode()) {
     let block = walk.currentNode.parentElement;
-    while (block !== root && /^(inline|contents)/.test(getComputedStyle(block).display)) block = block.parentElement;
-    if (found.at(-1)?.[0] === block) found.at(-1)[1].push(walk.currentNode);
-    else found.push([block, [walk.currentNode]]);
+    let part = null;
+    for (; block !== root; block = block.parentElement) {
+      if (/^(inline|contents)/.test(getComputedStyle(block).display)) continue;
+      part ??= block;
+      if (!inRow(block)) break;
+    }
+    if (found.at(-1)?.[0] !== block) found.push([block, []]);
+    found.at(-1)[1].push([walk.currentNode, part]);
   }
   return found;
 }
@@ -351,7 +375,7 @@ function go() {
   while (!news.length && !lines.length && blocks.length) {
     const [el, texts] = blocks.shift();
     // Read now, not at the start: a page that lives has changed since.
-    lines = pieces(texts.map((text) => (text.isConnected ? text.data : '')).join(' '));
+    lines = pieces(words(texts));
     if (!lines.length) continue;
     tongue = langOf(el);
     mark(el);
