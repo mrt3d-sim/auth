@@ -167,6 +167,8 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
 
   const show = () => {
     const w = WORDS[lang];
+    // The speed has no mark on <html>. In a browser that keeps no cookies the one chosen here holds.
+    if (document.cookie.includes('mrt3d_prefs=')) rate = /[ ;&=]rate=(75|125|150)\b/.exec(document.cookie)?.[1] ?? '';
     for (const input of panel.querySelectorAll('input')) {
       const { name } = input.dataset;
       const now = name === 'rate' ? rate : (html.dataset[name] ?? '');
@@ -252,6 +254,8 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
   draw();
   seen.observe(html, { attributes: true });
   for (const m of media) m.addEventListener('change', show);
+  // Another tab may have chosen another speed, and Back may show this page as it was left.
+  for (const back of ['focus', 'pageshow']) addEventListener(back, show);
   window.speechSynthesis?.addEventListener?.('voiceschanged', show);
   panel.addEventListener('change', onChange);
   panel.addEventListener('click', onClick);
@@ -262,6 +266,7 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
     clearTimeout(wait);
     seen.disconnect();
     for (const m of media) m.removeEventListener('change', show);
+    for (const back of ['focus', 'pageshow']) removeEventListener(back, show);
     window.speechSynthesis?.removeEventListener?.('voiceschanged', show);
     panel.removeEventListener('change', onChange);
     panel.removeEventListener('click', onClick);
@@ -297,7 +302,7 @@ let begun = null;
 let waits = () => false;
 let ownOnly = false;
 let failed = false;
-let rate = typeof document === 'undefined' ? '' : (/[ ;&=]rate=(75|125|150)\b/.exec(document.cookie)?.[1] ?? '');
+let rate = '';
 
 /** Android names Indonesian "in" or "ind". */
 const language = (tag) => tag.toLowerCase().replace(/^in/, 'id').slice(0, 2);

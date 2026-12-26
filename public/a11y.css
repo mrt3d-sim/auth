@@ -20,8 +20,8 @@
 /* The words in a picture have their places: they do not inherit the space either. */
 :root[data-read="easy"] body :is(svg, [role="img"]) { letter-spacing: normal; word-spacing: normal; }
 :root[data-read="easy"] body :is(h1, h2, h3, h4, p, li, dt, dd, blockquote, figcaption, caption, legend, label) { text-align: start !important; }
-/* About 60 characters with the space above, 70 at most. */
-:root[data-read="easy"] body :is(p, :where(ul:not([class]), ol:not([class])) > li, dd, blockquote, figcaption) { max-width: 39em; }
+/* About 60 characters with the space above, 70 at most. And never wider than the box: this rule outweighs the `max-width` of an app. */
+:root[data-read="easy"] body :is(p, :where(ul:not([class]), ol:not([class])) > li, dd, blockquote, figcaption) { max-width: min(100%, 39em); }
 :root[data-read="easy"] body :is(em, i, cite) { font-weight: 600; }
 
 @supports (color: light-dark(#000, #fff)) {
