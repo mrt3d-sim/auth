@@ -107,8 +107,8 @@ for (const lang of ['id', 'en'] as const) {
           onTop: element.contains(top),
           fits: text !== undefined && text.height < 32 && text.right <= innerWidth,
           tooWide: document.documentElement.scrollWidth - innerWidth,
-          // Two pages with many fields may scroll. Everywhere else the form has to fit, below the picture on a phone too.
-          tooHigh: /^\/(account|invitations)/.test(location.pathname)
+          // The account page may scroll. Everywhere else the form has to fit, below the picture on a phone too.
+          tooHigh: location.pathname === '/account'
             ? 0
             : Math.max((document.querySelector('.column')?.getBoundingClientRect().bottom ?? Infinity) - box.top, 0),
         };
@@ -136,13 +136,19 @@ for (const [theme, picture, time] of [
     page.on('response', (response) => {
       if (response.url().endsWith('.webp')) loaded.push(response.url());
     });
-    await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/sign-in');
-    await page.waitForLoadState('networkidle');
-    expect(loaded).toEqual([`${stack.auth}/assets/${picture}`]);
+    // With the theme of the device, then with a chosen one against it.
+    for (const [device, path] of [[theme, '/sign-in'], [theme === 'dark' ? 'light' : 'dark', `/sign-in?theme=${theme}`]] as const) {
+      await page.goto('about:blank');
+      await page.emulateMedia({ colorScheme: device });
+      loaded.length = 0;
+      await page.goto(path);
+      await page.waitForLoadState('networkidle');
+      expect(loaded, path).toEqual([`${stack.auth}/assets/${picture}`]);
+      await expect(page.locator('figcaption')).toHaveText(`Pintu Masuk A, ${time} WIB © OpenStreetMap contributors`, { useInnerText: true });
+    }
     const file = await page.request.get(`/assets/${picture}`);
+    expect(file.ok()).toBe(true);
     expect((await file.body()).length).toBeLessThanOrEqual(120_000);
-    await expect(page.locator('figcaption')).toHaveText(`Pintu Masuk A, ${time} WIB © OpenStreetMap contributors`, { useInnerText: true });
 
     const box = (selector: string) => page.locator(selector).evaluate((element) => element.getBoundingClientRect().toJSON() as DOMRect);
     const [header, form, street, disclaimer] = [await box('.header'), await box('.column'), await box('.street'), await box('.disclaimer')];
@@ -155,7 +161,7 @@ for (const [theme, picture, time] of [
       expect(form.right).toBeLessThan(street.left);
     } else {
       expect(street.width).toBe(disclaimer.width);
-      expect(street.height).toBe(176);
+      expect(Math.round(street.height)).toBe(169);
       expect(form.top).toBeGreaterThan(street.bottom);
     }
   });

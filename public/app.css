@@ -555,7 +555,7 @@ main:has(> .street) {
   grid-row: 1;
   grid-template-rows: 1fr auto;
   width: 100%;
-  height: min(176px, 25dvh);
+  height: min(176px, 20svh);
   margin: 0;
 }
 
@@ -581,10 +581,6 @@ main:has(> .street) {
   line-height: 1rem;
 }
 
-.street a {
-  color: inherit;
-}
-
 .night,
 :root[data-theme='dark'] .evening {
   display: none;
@@ -607,9 +603,14 @@ main:has(> .street) {
 }
 
 @media (width < 900px) {
-  /* Two fields for new credentials and what is wrong with them need the room, so that the form still fits a phone. */
+  /* Where more fields stand, or a message above two for new credentials, the picture gives way, so that the form still fits a phone. */
+  main:has(#display_name) > .street,
   main:has(#again):has([role='alert']) > .street {
-    height: min(104px, 25dvh);
+    height: min(104px, 20svh);
+  }
+
+  main:has(#display_name):has([role='alert']) > .street {
+    display: none;
   }
 }
 
@@ -623,9 +624,13 @@ main:has(> .street) {
     grid-row: 2;
   }
 
+  /* Beside a form that is longer than the window it stays in sight, whole, between the header and the disclaimer. */
   .street {
+    position: sticky;
+    top: 52px;
     grid-area: 1 / 2 / -1;
-    height: auto;
+    height: 100%;
+    max-height: calc(100dvh - 84px);
   }
 
   .street::before,
