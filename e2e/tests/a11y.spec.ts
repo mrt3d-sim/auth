@@ -83,6 +83,27 @@ test('what the device asks for is on and is not kept, and an open page follows a
   expect(await shown(page)).toEqual({ text: 'large', links: 'underline' });
 });
 
+test('a new theme fades, and does not with less motion from the panel', async ({ page, stack }) => {
+  await page.addInitScript(() => {
+    const counted = Object.assign(window, { fades: 0 });
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = (change) => {
+      counted.fades += 1;
+      return start(change);
+    };
+  });
+  const fadesFor = async (theme: string): Promise<number> => {
+    await page.goto('/sign-in');
+    await page.locator('.theme-button').click();
+    await page.getByRole('menuitemradio', { name: theme }).click();
+    return page.evaluate(() => (window as unknown as { fades: number }).fades);
+  };
+  expect(await fadesFor('Gelap')).toBe(1);
+  await share(page, stack, 'motion=less');
+  expect(await fadesFor('Terang')).toBe(0);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
 test('the panel with the keyboard alone; Esc stops the voice first, then closes', async ({ page }) => {
   await page.addInitScript(voice, 60_000);
   await page.goto('/sign-in');
