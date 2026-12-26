@@ -65,7 +65,7 @@ test('every choice counts at once and before the first paint of the next page, a
   await page.locator('.a11y-button').click();
   await expect(panel(page).getByRole('radio', { name: 'Very large' })).toBeChecked();
   await panel(page).getByRole('button', { name: 'Reset all' }).click();
-  await expect(panel(page).getByRole('status')).toHaveText('All choices are back to how they were.');
+  await expect(panel(page).getByRole('status').last()).toHaveText('All choices are back to how they were.');
   expect(await shown(page)).toEqual({});
   expect(await shared(page)).toBe('theme=dark&lang=en');
 });
