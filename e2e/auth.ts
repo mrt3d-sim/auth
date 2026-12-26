@@ -125,10 +125,19 @@ export function newLink(stack: Stack, kind: 'invitations' | 'setup', login: stri
 export const decodeJwt = (token: string): { perms: string[] } =>
   JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { perms: string[] };
 
+/** The cookie of the choices that all apps share. */
+export const shared = async (page: Page): Promise<string | undefined> =>
+  (await page.context().cookies()).find((cookie) => cookie.name === 'mrt3d_prefs')?.value;
+export const share = (page: Page, stack: Stack, value: string): Promise<void> =>
+  page.context().addCookies([{ name: 'mrt3d_prefs', value, url: stack.auth }]);
+
+/** With high contrast every text needs 7:1; the rest is as without it. */
 export async function noSeriousProblem(page: Page, name: string): Promise<void> {
   // A menu that fades in has too little contrast for a moment.
   await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
-  const { violations } = await new AxeBuilder({ page }).analyze();
+  const axe = new AxeBuilder({ page });
+  if (await page.locator('html').getAttribute('data-contrast')) axe.withRules(['color-contrast-enhanced']);
+  const { violations } = await axe.analyze();
   const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
   const found = serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
   expect(found, name).toEqual([]);

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { DISCLAIMER_EN, DISCLAIMER_ID, type Stack, expect, fillNew, fillSignIn, newLink, noSeriousProblem, test } from '../auth.ts';
+import { DISCLAIMER_EN, DISCLAIMER_ID, type Stack, expect, fillNew, fillSignIn, newLink, noSeriousProblem, share, shared, test } from '../auth.ts';
 
 /** Every page, and every state that only a problem shows. */
 async function everyPage(page: Page, stack: Stack, look: (name: string) => Promise<void>): Promise<void> {
@@ -64,9 +64,33 @@ async function everyPage(page: Page, stack: Stack, look: (name: string) => Promi
   stack.sql('ALTER TABLE auth.away RENAME TO users');
 }
 
+/** Accessibility choices for the open page, as if made in another tab. */
+async function choose(page: Page, stack: Stack, value: string): Promise<void> {
+  await share(page, stack, value);
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+}
+
+/** What somebody cannot read: text outside of the window or of the control that it stands in. Runs in the page. */
+const lost = (): string[] => {
+  const found = document.documentElement.scrollWidth > innerWidth ? ['the page is too wide'] : [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const [text, parent] = [walk.currentNode, walk.currentNode.parentElement!];
+    if (!text.nodeValue!.trim() || !parent.checkVisibility() || parent.closest('svg, .tip, .sr-only, .skip-link')) continue;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const box = (parent.closest('.btn, .chip, .disclaimer') ?? document.body).getBoundingClientRect();
+    for (const { left, right, top, bottom } of range.getClientRects()) {
+      if (left < box.left || right > box.right + 1 || top < box.top - 1 || bottom > box.bottom + 1) found.push(text.nodeValue!.trim());
+    }
+  }
+  return found;
+};
+
 for (const lang of ['id', 'en'] as const) {
-  test(`the disclaimer is one line in sight on every page, and nothing is too wide (${lang})`, async ({ page, stack }) => {
+  test(`the disclaimer is one line in sight on every page, and nothing is too wide, or lost with the largest text (${lang})`, async ({ page, stack }) => {
     test.slow();
+    const own = page.viewportSize()!;
     await page.addInitScript((l) => localStorage.setItem('lang', l), lang);
     await everyPage(page, stack, async (name) => {
       const bar = page.getByTestId('disclaimer');
@@ -95,36 +119,48 @@ for (const lang of ['id', 'en'] as const) {
         };
       });
       expect(found, name).toEqual({ bottom: 0, height: 32, onTop: true, fits: true, tooWide: 0, tooHigh: 0 });
+
+      await choose(page, stack, 'text=larger&read=easy');
+      for (const size of [own, { width: 640, height: 400 }, { width: 320, height: 640 }]) {
+        await page.setViewportSize(size);
+        expect(await page.evaluate(lost), `${name} with the largest text, ${size.width} px`).toEqual([]);
+        await expect(bar).toBeInViewport({ ratio: 1 });
+      }
+      await page.setViewportSize(own);
+      await choose(page, stack, '');
     });
   });
 }
 
 for (const theme of ['light', 'dark'] as const) {
   test(`axe finds nothing serious on any page (${theme})`, async ({ page, stack }) => {
-    test.slow();
+    // Each page twice: on a busy machine more than `slow` allows.
+    test.setTimeout(240_000);
     await page.addInitScript((t) => localStorage.setItem('theme', t), theme);
-    await everyPage(page, stack, (name) => noSeriousProblem(page, name));
-    for (const menu of ['lang', 'theme']) {
+    const both = async (name: string): Promise<void> => {
+      await noSeriousProblem(page, name);
+      await choose(page, stack, 'contrast=more');
+      await noSeriousProblem(page, `${name}, high contrast`);
+      await choose(page, stack, '');
+    };
+    await everyPage(page, stack, both);
+    for (const menu of ['lang', 'theme', 'a11y']) {
       await page.goto('/sign-in');
       await page.locator(`.${menu}-button`).click();
-      await noSeriousProblem(page, `${menu} menu`);
+      await both(`${menu} menu`);
     }
   });
 }
 
 test('language and theme: menus, addresses from the other apps, and no flash', async ({ page, stack }) => {
-  const shared = async (): Promise<string | undefined> =>
-    (await page.context().cookies()).find((cookie) => cookie.name === 'mrt3d_prefs')?.value;
-  const share = (value: string): Promise<void> =>
-    page.context().addCookies([{ name: 'mrt3d_prefs', value, url: stack.auth }]);
   const back = encodeURIComponent(`${stack.app}/view`);
   // Decision 580: a page that is only shown writes nothing.
   await page.goto('/sign-in');
-  expect(await shared()).toBeUndefined();
+  expect(await shared(page)).toBeUndefined();
   await page.goto(`/sign-in?theme=dark&lang=en&return_to=${back}`);
   await expect(page).toHaveURL(`${stack.auth}/sign-in?return_to=${back}`);
   await expect(page).toHaveTitle('Sign in · MRT3D Sim');
-  expect(await shared()).toBe('theme=dark&lang=en');
+  expect(await shared(page)).toBe('theme=dark&lang=en');
   const html = page.locator('html');
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await expect(html).toHaveAttribute('lang', 'en');
@@ -148,10 +184,10 @@ test('language and theme: menus, addresses from the other apps, and no flash', a
   await expect(html).toHaveAttribute('data-theme', 'light');
   await pick('theme', 'Ikuti sistem');
   await expect(html).not.toHaveAttribute('data-theme');
-  expect(await shared()).toBe('theme=system&lang=id');
+  expect(await shared(page)).toBe('theme=system&lang=id');
 
   // Back from another app, where somebody chose something else, a browser can show this page as it was left.
-  await share('theme=dark&lang=en&text=large');
+  await share(page, stack, 'theme=dark&lang=en&text=large');
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await expect(page).toHaveTitle('Sign in · MRT3D Sim');
@@ -167,7 +203,7 @@ test('language and theme: menus, addresses from the other apps, and no flash', a
   await pick('theme', 'Light');
   await expect(link).toHaveAttribute('href', `${stack.app}/view?theme=light&lang=en`);
   // Decision 636: what only other apps know stays in the cookie.
-  expect(await shared()).toBe('theme=light&lang=en&text=large');
+  expect(await shared(page)).toBe('theme=light&lang=en&text=large');
 
   // Before the first paint: the head script has run when the body starts.
   await page.addInitScript(() => {
@@ -184,11 +220,11 @@ test('language and theme: menus, addresses from the other apps, and no flash', a
     ['theme=system&lang=fr', { theme: 'light', lang: 'id' }, 'none id'],
     ['theme=neon&lang=en', { theme: 'light', lang: 'id' }, 'light en'],
   ] as const) {
-    await share(cookie);
+    await share(page, stack, cookie);
     await page.evaluate((copy) => Object.assign(localStorage, copy), own);
     await page.reload();
     await expect(html).toHaveAttribute('data-seen', seen);
-    expect(await shared()).toBe(cookie);
+    expect(await shared(page)).toBe(cookie);
   }
 });
 
@@ -229,7 +265,7 @@ test('keyboard only: change the theme, then sign in', async ({ page, stack }) =>
   await press('ArrowDown', 'Escape');
   await expect(page.locator('.theme-button')).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.theme-button')).toBeFocused();
-  await press('Tab');
+  await press('Tab', 'Tab');
   await expect(page.locator('#login')).toBeFocused();
   await page.keyboard.type('owner');
   await press('Tab');
