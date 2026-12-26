@@ -234,7 +234,7 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
       // Out of the way at the first sound: what is read is under the menu. A voice that fails says so in the open menu.
       begun = () => panel.checkVisibility?.() !== false && close?.();
       if (speech) go();
-      else start(root(), stays);
+      else start(root, stays);
     }
     if (what === 'reset') {
       for (const name of Object.keys(CHOICES)) keep(name, '');
@@ -285,8 +285,8 @@ const langOf = (el = document.documentElement) => (el.closest('[lang]')?.lang ==
 const SILENT = '.a11y-panel, [data-silent], .sr-only table, table.sr-only, input, textarea, select, button:not(th button), nav, svg, canvas, video, script, style, noscript, [contenteditable]:not([contenteditable="false"]), [aria-hidden="true"]';
 
 // One voice for the page, whatever panel started it. Its state stands on <html> as data-speech: "on", "paused", or "waiting" for `say`.
-/** What is still to be read: a block and its text nodes, each with the part of the row it stands in. */
-let blocks = [];
+/** What is still to be read, as `reading` brings it: a block and its text nodes, each with the part of the row it stands in. */
+let blocks = [].values();
 /** What is still to be said of the block that is marked, and its language: a page may have a part in the other one. */
 let lines = [];
 let tongue = 'id';
@@ -351,14 +351,19 @@ function inRow(el) {
 /** The words of a block: a comma between the parts of a row, but none before a sign like "%" or after a colon. */
 const words = (texts) =>
   texts.reduce((said, [text, part], i) => {
-    const next = text.isConnected && shown(text.parentElement) ? text.data.trim() : '';
+    const next = text.data.trim();
     const comma = i > 0 && part !== texts[i - 1][1] && /[^.,:;!?…]$/.test(said) && /^[\p{L}\p{N}(“±+−]/u.test(next);
     return `${said}${comma ? ',' : ''} ${next}`;
   }, '');
 
-/** The text under `root` by the block it stands in, in reading order: a block with others inside comes in parts. */
+/**
+ * The text under `root` by the block it stands in, in reading order. A block with others inside comes in parts: the first goes by the block,
+ * the rest by their text. Where an inner block comes or goes, such a rest may be left out or said twice: an app gives it an element of its own.
+ */
 function blocksOf(root) {
-  const found = [];
+  const found = new Map();
+  if (!root) return found;
+  let last = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
     if (node instanceof Element) return node.matches(SILENT) || !shown(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
     return node.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
@@ -371,10 +376,41 @@ function blocksOf(root) {
       part ??= block;
       if (!inRow(block)) break;
     }
-    if (found.at(-1)?.[0] !== block) found.push([block, []]);
-    found.at(-1)[1].push([walk.currentNode, part]);
+    if (last[0] !== block) found.set(found.has(block) ? walk.currentNode : block, (last = [block, []]));
+    last[1].push([walk.currentNode, part]);
   }
   return found;
+}
+
+/**
+ * The parts of a page that lives, from top to bottom, each as it is when the voice gets there. What has come in since goes before the next
+ * one that is still there: three times in one place at most, and once less before what came in itself, so it ends however fast rows change.
+ * @template K, V
+ * @param {() => Map<K, V>} look what stands in the page now, in order
+ * @returns {Generator<V, void>}
+ */
+export function* reading(look) {
+  // null: the end of the page.
+  const plan = [null];
+  const read = new Set();
+  // How often something may still come in before a block; the first look fills the page.
+  const room = new Map([[null, 4]]);
+  for (;;) {
+    const now = look();
+    const keys = [...now.keys(), null];
+    while (!keys.includes(plan[0])) plan.shift();
+    const next = plan[0];
+    const came = keys.slice(keys.findLastIndex((key) => read.has(key)) + 1, keys.indexOf(next)).filter((key) => !plan.includes(key));
+    const left = room.get(next) - 1;
+    if (came.length && left >= 0) {
+      for (const key of [next, ...came]) room.set(key, left);
+      plan.unshift(...came);
+    }
+    const key = plan.shift();
+    if (key === null) return;
+    read.add(key);
+    yield now.get(key);
+  }
 }
 
 function mark(el) {
@@ -407,9 +443,8 @@ function again() {
 /** Says the next piece: news first, else what is left of the block, else the next block. */
 function go() {
   clearTimeout(guard);
-  while (!news.length && !lines.length && blocks.length) {
-    const [el, texts] = blocks.shift();
-    // Read now, not at the start: a page that lives has changed since.
+  for (let block; !news.length && !lines.length && (block = blocks.next().value); ) {
+    const [el, texts] = block;
     lines = pieces(words(texts));
     if (!lines.length) continue;
     tongue = langOf(el);
@@ -457,7 +492,7 @@ function start(root, stays) {
   failed = false;
   dropped = false;
   waits = stays;
-  blocks = root ? blocksOf(root) : [];
+  blocks = reading(() => blocksOf(root()));
   go();
 }
 
@@ -470,7 +505,7 @@ function pause() {
 function stop() {
   if (!document.documentElement.dataset.speech) return;
   silence();
-  blocks = [];
+  blocks = [].values();
   lines = [];
   news = [];
   mark(null);
