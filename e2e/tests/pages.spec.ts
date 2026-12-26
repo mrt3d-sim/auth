@@ -107,15 +107,10 @@ for (const lang of ['id', 'en'] as const) {
           onTop: element.contains(top),
           fits: text !== undefined && text.height < 32 && text.right <= innerWidth,
           tooWide: document.documentElement.scrollWidth - innerWidth,
-          // Two pages with many fields may scroll. Everywhere else the form has to fit, and on a wide screen the chart below it
-          // too, except below a set-up form, which gets longer with a message.
-          tooHigh: /^\/(account|invitations)/.test(location.pathname)
+          // The account page may scroll. Everywhere else the form has to fit, below the picture on a phone too.
+          tooHigh: location.pathname === '/account'
             ? 0
-            : Math.max(
-                (document.querySelector('.column')?.getBoundingClientRect().bottom ?? Infinity) - box.top,
-                innerWidth < 600 || location.pathname.startsWith('/setup/') ? 0 : document.documentElement.scrollHeight - innerHeight,
-                0,
-              ),
+            : Math.max((document.querySelector('.column')?.getBoundingClientRect().bottom ?? Infinity) - box.top, 0),
         };
       });
       expect(found, name).toEqual({ bottom: 0, height: 32, onTop: true, fits: true, tooWide: 0, tooHigh: 0 });
@@ -129,6 +124,46 @@ for (const lang of ['id', 'en'] as const) {
       await page.setViewportSize(own);
       await choose(page, stack, '');
     });
+  });
+}
+
+for (const [theme, picture, time] of [
+  ['light', 'street-evening.webp', '18.02'],
+  ['dark', 'street-night.webp', '19.30'],
+] as const) {
+  test(`the street stands beside the form, above it on a phone, and only its ${theme} picture is loaded`, async ({ page, stack }) => {
+    const loaded: string[] = [];
+    page.on('response', (response) => {
+      if (response.url().endsWith('.webp')) loaded.push(response.url());
+    });
+    // With the theme of the device, then with a chosen one against it.
+    for (const [device, path] of [[theme, '/sign-in'], [theme === 'dark' ? 'light' : 'dark', `/sign-in?theme=${theme}`]] as const) {
+      await page.goto('about:blank');
+      await page.emulateMedia({ colorScheme: device });
+      loaded.length = 0;
+      await page.goto(path);
+      await page.waitForLoadState('networkidle');
+      expect(loaded, path).toEqual([`${stack.auth}/assets/${picture}`]);
+      await expect(page.locator('figcaption')).toHaveText(`Pintu Masuk A, ${time} WIB © OpenStreetMap contributors`, { useInnerText: true });
+    }
+    const file = await page.request.get(`/assets/${picture}`);
+    expect(file.ok()).toBe(true);
+    expect((await file.body()).length).toBeLessThanOrEqual(120_000);
+
+    const box = (selector: string) => page.locator(selector).evaluate((element) => element.getBoundingClientRect().toJSON() as DOMRect);
+    const [header, form, street, disclaimer] = [await box('.header'), await box('.column'), await box('.street'), await box('.disclaimer')];
+    expect(form.width).toBeLessThanOrEqual(360);
+    expect(street.top).toBe(header.bottom);
+    if ((page.viewportSize()?.width ?? 0) >= 900) {
+      expect(street.left).toBe(disclaimer.width / 2);
+      expect(street.right).toBe(disclaimer.right);
+      expect(street.bottom).toBe(disclaimer.top);
+      expect(form.right).toBeLessThan(street.left);
+    } else {
+      expect(street.width).toBe(disclaimer.width);
+      expect(Math.round(street.height)).toBe(169);
+      expect(form.top).toBeGreaterThan(street.bottom);
+    }
   });
 }
 

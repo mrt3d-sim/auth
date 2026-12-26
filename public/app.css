@@ -533,7 +533,7 @@ html[lang='en'] .lang-button [data-for='id'],
   }
 }
 
-/* ---------- pages without an account: one column, and the strip of the chart at the end of the page (decision 466) ---------- */
+/* ---------- pages without an account: the form, and a still of the 3D street beside it, on a phone above it ---------- */
 main {
   flex: 1;
   display: grid;
@@ -541,99 +541,106 @@ main {
   overflow-wrap: anywhere;
 }
 
-main:has(> .column) {
-  /* A little above the middle, where the eye looks for it. */
-  grid-template-rows: minmax(var(--space-5), 2fr) auto minmax(var(--space-5), 3fr) auto;
+main:has(> .street) {
+  grid-template: auto 1fr / 100%;
 }
 
 .column {
-  grid-row: 2;
   width: min(360px, 100% - 2 * var(--space-4));
+  margin-block: var(--space-5);
 }
 
-.strip {
-  grid-row: 4;
-  width: 100%;
-  padding: var(--space-4) var(--space-4) var(--space-1);
-  background: var(--plot);
-}
-
-.tracks {
+.street {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: 36px 36px 24px;
-  align-items: center;
-  column-gap: var(--space-4);
-  margin-top: var(--space-3);
+  grid-row: 1;
+  grid-template-rows: 1fr auto;
+  width: 100%;
+  height: min(176px, 20svh);
+  margin: 0;
 }
 
-.tracks > svg {
-  display: block;
-  grid-area: 1 / 2 / span 3;
-}
-
-.track {
-  font-size: var(--text-sm);
-  line-height: 1.125rem;
-  font-weight: 600;
-}
-
-.track::before {
+/* The picture. A page names both, the browser loads the one that it shows. */
+.street::before {
   content: '';
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: var(--space-2);
-  border-radius: var(--radius-info);
-  background: var(--series-1);
+  background: var(--plot) url(street-evening.webp) 50% 50% / cover;
 }
 
-.track[data-track='2']::before {
-  background: var(--series-2);
+:root[data-theme='dark'] .street::before {
+  background-image: url(street-night.webp);
 }
 
-.rule {
-  stroke: var(--grid);
+.street figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-3);
+  padding: var(--space-1) var(--space-4);
+  background: var(--page);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1rem;
 }
 
-.run {
-  fill: var(--series-1);
+.night,
+:root[data-theme='dark'] .evening {
+  display: none;
 }
 
-.run[data-track='2'] {
-  fill: var(--series-2);
+:root[data-theme='dark'] .night {
+  display: inline;
 }
 
-.planned {
-  fill: none;
-  stroke: var(--series-sched);
-  stroke-width: 1.5;
-  stroke-dasharray: 4 3;
-}
-
-.now {
-  stroke: var(--text);
-  stroke-width: 1.5;
-}
-
-.tracks text {
-  font-family: var(--font-num);
-  font-size: 12px;
-}
-
-.train {
-  fill: var(--surface);
-  font-weight: 600;
-}
-
-.time {
-  fill: var(--text-muted);
-  text-anchor: middle;
-}
-
-@media (width < 600px) {
-  .train {
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .street::before {
+    background-image: url(street-night.webp);
+  }
+  :root:not([data-theme]) .evening {
     display: none;
+  }
+  :root:not([data-theme]) .night {
+    display: inline;
+  }
+}
+
+@media (width < 900px) {
+  /* Where more fields stand, or a message above two for new credentials, the picture gives way, so that the form still fits a phone. */
+  main:has(#display_name) > .street,
+  main:has(#again):has([role='alert']) > .street {
+    height: min(104px, 20svh);
+  }
+
+  main:has(#display_name):has([role='alert']) > .street {
+    display: none;
+  }
+}
+
+@media (width >= 900px) {
+  main:has(> .street) {
+    /* The form a little above the middle, where the eye looks for it. */
+    grid-template: 2fr auto 3fr / 1fr 1fr;
+  }
+
+  .column {
+    grid-row: 2;
+  }
+
+  /* Beside a form that is longer than the window it stays in sight, whole, between the header and the disclaimer. */
+  .street {
+    position: sticky;
+    top: 52px;
+    grid-area: 1 / 2 / -1;
+    height: 100%;
+    max-height: calc(100dvh - 84px);
+  }
+
+  .street::before,
+  .street figcaption {
+    grid-area: 1 / 1 / -1;
+  }
+
+  /* A small box in the corner of the picture. */
+  .street figcaption {
+    place-self: end;
   }
 }
 

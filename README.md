@@ -16,7 +16,7 @@ need an account only to control the live simulation or to edit content. This rep
 would take a ready identity provider. This one exists to show how the pieces work. Product decisions, design and
 review are by the owner; most of the code was written with AI coding agents (Claude Code).
 
-![The sign-in page in the light theme: one column with the form, the button to sign in with Google, a link for forgotten credentials, and the note that accounts are made by an owner or by invitation; below it a strip with one line about the project and a chart of the trains on the two tracks](docs/media/sign-in.png)
+![The sign-in page in the light theme: on the left the form, the button to sign in with Google, a link for forgotten credentials, and the note that accounts are made by an owner or by invitation; on the right a still of the 3D street in the evening: Entrance A with people before it, and a bicycle rack with a yellow BMX in front](docs/media/sign-in.png)
 
 <img src="docs/media/account.png" width="260" alt="The account page on a phone in the dark theme: username, display name, and the picture with the form to upload another">
 
@@ -337,6 +337,8 @@ and publishing; the Rust tests still run.
 
 Code: MIT ([LICENSE](LICENSE)). Docs: CC BY 4.0 ([LICENSE-docs](LICENSE-docs)). Third-party crates keep their own licences (checked
 by `cargo deny`, see `deny.toml`). `public/` also holds the font Archivo (SIL Open Font License 1.1, `public/archivo-OFL.txt`), and
-icons in `src/icons.rs` are from Lucide (ISC). The mark is made for this project (`public/logo-*.provenance.json`).
+icons in `src/icons.rs` are from Lucide (ISC). The mark is made for this project (`public/logo-*.provenance.json`). The two pictures
+`public/street-*.webp` come from `node scripts/capture.ts sign-in` in [viewer](https://github.com/mrt3d-sim/viewer); their streets are
+© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0.
 
 Public repo. The service can be hosted ([SETUP.md](SETUP.md), section 6).
