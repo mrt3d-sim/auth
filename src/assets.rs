@@ -41,6 +41,8 @@ static ASSETS: LazyLock<HashMap<&str, Asset>> = LazyLock::new(|| {
         "favicon.svg" => "image/svg+xml",
         "logo-light.png" => "image/png",
         "logo-dark.png" => "image/png",
+        "street-evening.webp" => "image/webp",
+        "street-night.webp" => "image/webp",
         "archivo-latin-wdth-normal.woff2" => "font/woff2",
         "archivo-latin-ext-wdth-normal.woff2" => "font/woff2",
     }

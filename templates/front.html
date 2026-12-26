@@ -1,29 +1,13 @@
 {% extends "base.html" %}
-{# The pages without an account: one column, and below it a still strip of the track-occupancy chart (decision 466). #}
+{# The pages without an account: the form, and a still of the 3D street beside it, on a phone above it. `app.css` names both pictures, so that only
+   the one for the theme is loaded. #}
 {% block main %}
 <div class="column">{% block column %}{% endblock %}</div>
-<div class="strip">
-  <p>{{ i18n::tr("brand.line") }}</p>
-  {# Only a picture: the sentence above says what it is. The trains of the recorded weekday morning (`contracts/fixtures` in
-     `platform`) from 06.45 to 07.25, at 07.16; one per cent is 24 seconds. #}
-  <div class="tracks" aria-hidden="true">
-    <p class="track" data-track="1">{{ i18n::tr("brand.track") }} 1</p>
-    <p class="track" data-track="2">{{ i18n::tr("brand.track") }} 2</p>
-    <svg width="100%" height="96">
-      <path class="rule" d="M0 .5h9999M0 36.5h9999M0 72.5h9999"/>
-      {% for (track, x, width, y, train) in [("2", "-2", "5.75", 8 + 36, ""), ("1", "4.58", "17.5", 8, "TS-10"), ("2", "22.92", "17.5", 8 + 36, "TS-11"), ("1", "40.42", "17.5", 8, "TS-12"), ("2", "55.42", "17.5", 8 + 36, "TS-13"), ("1", "67.92", "9.58", 8, "TS-14")] %}
-      <rect class="run" data-track="{{ track }}" x="{{ x }}%" y="{{ y }}" width="{{ width }}%" height="21" rx="2"/>
-      <text class="train" x="{{ x }}%" y="{{ y + 15 }}" dx="8">{{ train }}</text>
-      {% endfor %}
-      {% for (x, width, y) in [("77.5", "7.92", 8), ("80.42", "17.5", 8 + 36), ("92.92", "9", 8)] %}
-      <rect class="planned" x="{{ x }}%" y="{{ y }}" width="{{ width }}%" height="21" rx="2"/>
-      {% endfor %}
-      <line class="now" x1="77.5%" x2="77.5%" y1="0" y2="73"/>
-      {% for (x, hour, minute) in [("12.5", "06", "50"), ("37.5", "07", "00"), ("62.5", "07", "10"), ("87.5", "07", "20")] %}
-      <text class="time" x="{{ x }}%" y="90" data-lang="id">{{ hour }}.{{ minute }}</text>
-      <text class="time" x="{{ x }}%" y="90" data-lang="en">{{ hour }}:{{ minute }}</text>
-      {% endfor %}
-    </svg>
-  </div>
-</div>
+<figure class="street" data-silent>
+  <figcaption>
+    <span class="evening">{{ i18n::tr("street.evening") }}</span>
+    <span class="night">{{ i18n::tr("street.night") }}</span>
+    <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+  </figcaption>
+</figure>
 {% endblock %}

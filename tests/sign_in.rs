@@ -352,15 +352,12 @@ async fn pages_have_safe_headers_and_a_new_nonce_each_time() {
 }
 
 #[tokio::test]
-async fn pages_without_an_account_say_what_the_project_is_and_draw_the_chart() {
+async fn pages_without_an_account_show_the_street_and_name_its_source() {
     let mut browser = Browser::new(&router(&unreachable_pool()));
     for path in ["/sign-in", "/forgot", "/signed-out", "/nope"] {
         let page = browser.get(path).await.text;
-        assert!(page.contains("Stasiun bawah tanah Bundaran HI"), "{path}");
-        assert!(
-            page.contains(r#"<div class="tracks" aria-hidden="true">"#),
-            "{path}"
-        );
+        assert!(page.contains(r#"<figure class="street""#), "{path}");
+        assert!(page.contains("© OpenStreetMap contributors"), "{path}");
         // The style of the page may only come from its files, so an attribute would do nothing.
         assert!(!page.contains(" style="), "{path}");
     }
