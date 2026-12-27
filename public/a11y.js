@@ -254,8 +254,8 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
   draw();
   seen.observe(html, { attributes: true });
   for (const m of media) m.addEventListener('change', show);
-  // Another tab may have chosen another speed, and Back may show this page as it was left.
-  for (const back of ['focus', 'pageshow']) addEventListener(back, show);
+  // Another tab may have chosen another speed, or the other panel of this page, and Back may show the page as it was left.
+  for (const back of ['focus', 'pageshow', 'a11y-rate']) addEventListener(back, show);
   window.speechSynthesis?.addEventListener?.('voiceschanged', show);
   panel.addEventListener('change', onChange);
   panel.addEventListener('click', onClick);
@@ -266,7 +266,7 @@ export function a11yPanel(panel, { more, close, root = () => document.querySelec
     clearTimeout(wait);
     seen.disconnect();
     for (const m of media) m.removeEventListener('change', show);
-    for (const back of ['focus', 'pageshow']) removeEventListener(back, show);
+    for (const back of ['focus', 'pageshow', 'a11y-rate']) removeEventListener(back, show);
     window.speechSynthesis?.removeEventListener?.('voiceschanged', show);
     panel.removeEventListener('change', onChange);
     panel.removeEventListener('click', onClick);
@@ -515,6 +515,8 @@ function stop() {
 function setRate(value) {
   rate = value;
   keep('rate', value);
+  // It leaves no mark on <html>, where every panel looks.
+  dispatchEvent(new Event('a11y-rate'));
   if (document.documentElement.dataset.speech === 'on') again();
 }
 
