@@ -24,7 +24,7 @@ Status: everything of the contract works. Sign-in with Google was never tried ag
 - `cargo test --locked` — tests; the variables are in SETUP.md, with a way to run all of this in a container when Rust is not installed
 - `cargo deny check` — advisories and licences
 - `docker build -t auth .` — image
-- `cd e2e && pnpm e2e` — the image `auth` in Chromium and WebKit; `pnpm typecheck`; `pnpm sync:upstream [--check]` — tokens, mark and proto from the siblings
+- `cd e2e && pnpm e2e` — the image `auth` in Chromium and WebKit; `pnpm typecheck`; `pnpm sync:upstream [--check]` — tokens, accessibility panel, mark and proto from the siblings
 - `bash ../platform/scripts/check-secrets.sh .` — run before every commit
 
 Full stack: `make up` from `../platform`.
@@ -72,8 +72,8 @@ Platform docs (same private repo): `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/
 - An address from outside goes through `return_to::checked` before it is used in a redirect or a link.
 - Every POST passes the origin check in `server.rs`; a GET changes nothing except `/v1/session/resume` and `/google/callback`, which needs its own cookie and `state`. CORS only for the two routes in `for_scripts`.
 - Every action on a page is a form or a link that works without JavaScript; `menu.js` only adds comfort. A refused form comes back with what was typed, except the credentials.
-- UI texts are in `src/i18n/id.json` and `en.json`, both in every page; tests find a missing or unused key. Every page extends `templates/base.html`, which has the header, the language, theme and account menus and the disclaimer bar (NFR-10, text unchanged).
-- `public/tokens.css` is a copy of `platform/design/tokens.css`; never edit it here.
+- UI texts are in `src/i18n/id.json` and `en.json`, both in every page; tests find a missing or unused key. Every page extends `templates/base.html`, which has the header, the language, theme, accessibility and account menus and the disclaimer bar (NFR-10, text unchanged).
+- `public/tokens.css`, `a11y.css` and `a11y.js` are copies of `platform/design/`; never edit them here. The script in the head knows the same choices; a test compares them.
 - `/healthz` never asks the database; every other endpoint answers within about 2 s, the two for Google within 10 s, and the gRPC calls that send mail (`CreateUser`, `CreateSetupLink`, `CreateInvitation`) within 10 s: 2 for the database, then 8 for the mail server. `POST /account/email` within about 12 s: 2 for the database, 8 for the mail server, 2 to take the address back.
 - Google never makes an account, and only `sub` is stored, and the picture after `auth` re-encoded it: it is fetched only from
   `*.googleusercontent.com` (or the provider itself), in the background, and a failure never stops a sign-in. No page or app loads
