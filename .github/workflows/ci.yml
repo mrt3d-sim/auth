@@ -180,8 +180,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: echo "::error::a job that this one needs has failed or was cancelled" && exit 1
+      # Asks for success: a job that dies before its first step can count as neither failed nor cancelled.
+      - if: needs.changes.result != 'success' || needs.test.result != 'success' || (needs.changes.outputs.code == 'true' && needs.e2e.result != 'success')
+        run: echo "::error::a job that this one needs did not succeed" && exit 1
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
