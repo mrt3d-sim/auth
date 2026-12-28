@@ -172,6 +172,17 @@ jobs:
       - run: sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
       - run: pnpm e2e --project=${{ matrix.project }}
 
+  # The one check that is required for `main`. The browser tests are called "e2e (…)" when they run and only "e2e" when documents
+  # skip them, so neither name can be. It runs always, because GitHub takes a skipped check for a green one.
+  ci-ok:
+    if: always()
+    needs: [changes, test, image, e2e]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: echo "::error::a job that this one needs has failed or was cancelled" && exit 1
+
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test, e2e]
